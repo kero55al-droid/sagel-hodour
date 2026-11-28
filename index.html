@@ -146,6 +146,107 @@ function save(){
   ui.savedFlash = true;
 }
 
+/* ---------- shared sync (Google Sheet event log) ---------- */
+const SYNC = {
+  formPost: 'https://docs.google.com/forms/d/e/1FAIpQLSc4fPamteMx5fIComxIdOWMqHiACTMT8C2sv9T51V3b8WSSKg/formResponse',
+  entry: { id:'entry.1855973833', ts:'entry.843954373', kind:'entry.1348944004', year:'entry.460154635', payload:'entry.161775634' },
+  gviz: 'https://docs.google.com/spreadsheets/d/1mASOrJWCVmNOEYYzodiLeCVCxi_DrkKTXtoZiZBSXL4/gviz/tq?tqx=out:json&headers=1&gid=751521511',
+  enabled: true
+};
+const LS2 = { applied:'att-applied.v1', queue:'att-queue.v1', device:'att-device.v1', backfill:'att-backfill.v1' };
+function deviceId(){ let d=load(LS2.device,null); if(!d){ d='d'+Math.random().toString(36).slice(2,9); localStorage.setItem(LS2.device,JSON.stringify(d)); } return d; }
+let evApplied = new Set(load(LS2.applied,[]));
+let evQueue = load(LS2.queue,[]);
+let syncState = { pending:evQueue.length, lastPull:null };
+function saveEv(){ try{ localStorage.setItem(LS2.applied, JSON.stringify([...evApplied])); localStorage.setItem(LS2.queue, JSON.stringify(evQueue)); }catch(e){} }
+function newEvent(kind, year, payload){ return { id: deviceId()+'-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), ts:new Date().toISOString(), kind:kind, year:String(year), payload:payload }; }
+function emit(kind, year, payload){
+  if(!SYNC.enabled) return;
+  const ev=newEvent(kind,year,payload);
+  evApplied.add(ev.id); evQueue.push(ev); saveEv(); syncState.pending=evQueue.length;
+  flushQueue();
+}
+function applyEvent(ev){
+  const p=ev.payload||{};
+  const y=Number(ev.year);
+  if(ev.kind==='add'){ if(!kids.some(k=>k.i===p.k)) kids=[...kids,{i:p.k,n:p.n,y:y,a:p.a||todayISO()}]; }
+  else if(ev.kind==='edit'){ kids=kids.map(k=>k.i===p.k?{...k,n:p.n}:k); }
+  else if(ev.kind==='del'){ kids=kids.filter(k=>k.i!==p.k); sessions=sessions.map(s=>({...s,p:s.p.filter(x=>x!==p.k)})); }
+  else if(ev.kind==='att'){
+    let s=sessions.find(x=>x.d===p.d&&x.y===y);
+    if(!s){ s={d:p.d,y:y,p:[]}; sessions=[...sessions,s]; }
+    const has=s.p.includes(p.k);
+    if(p.v===1&&!has) s.p=[...s.p,p.k];
+    if(p.v===0&&has) s.p=s.p.filter(x=>x!==p.k);
+  }
+  else if(ev.kind==='delsession'){ sessions=sessions.filter(s=>!(s.d===p.d&&s.y===y)); }
+  else if(ev.kind==='cut'){ const c={...meta.cuts}; if(!c[ev.year]||p.cut>c[ev.year]){ c[ev.year]=p.cut; meta={...meta,cuts:c}; } }
+}
+let flushing=false;
+async function flushQueue(){
+  updateSyncLine();
+  if(flushing||!navigator.onLine||!evQueue.length||!SYNC.enabled) return;
+  flushing=true;
+  while(evQueue.length&&navigator.onLine){
+    const ev=evQueue[0];
+    try{
+      const body=new URLSearchParams();
+      body.append(SYNC.entry.id, ev.id); body.append(SYNC.entry.ts, ev.ts);
+      body.append(SYNC.entry.kind, ev.kind); body.append(SYNC.entry.year, ev.year);
+      body.append(SYNC.entry.payload, JSON.stringify(ev.payload));
+      await fetch(SYNC.formPost,{method:'POST',mode:'no-cors',body:body});
+      evQueue.shift(); saveEv();
+    }catch(e){ break; }
+  }
+  flushing=false; syncState.pending=evQueue.length; updateSyncLine();
+}
+async function pullRemote(){
+  if(!navigator.onLine||!SYNC.enabled) return;
+  try{
+    const r=await fetch(SYNC.gviz);
+    const t=await r.text();
+    const m=t.match(/setResponse\(([\s\S]*)\);?\s*$/);
+    if(!m) return;
+    const data=JSON.parse(m[1]);
+    const cols=(data.table.cols||[]).map(c=>c.label);
+    const ix={ id:cols.indexOf('id'), ts:cols.indexOf('ts'), kind:cols.indexOf('kind'), year:cols.indexOf('year'), payload:cols.indexOf('payload') };
+    if(ix.id<0||ix.kind<0) return;
+    let changed=false;
+    for(const row of (data.table.rows||[])){
+      const cell=i=>i>=0&&row.c[i]?row.c[i].v:null;
+      const id=cell(ix.id); if(!id||evApplied.has(id)) continue;
+      evApplied.add(id);
+      try{ applyEvent({id:id, ts:cell(ix.ts), kind:cell(ix.kind), year:String(cell(ix.year)), payload:JSON.parse(cell(ix.payload)||'{}')}); changed=true; }catch(e){}
+    }
+    saveEv();
+    if(changed){ save(); render(); }
+    syncState.lastPull=new Date().toISOString(); updateSyncLine();
+  }catch(e){}
+}
+function publishState(){
+  kids.forEach(k=>emit('add',k.y,{k:k.i,n:k.n,a:k.a}));
+  sortSessions(sessions).forEach(s=>s.p.forEach(id=>emit('att',s.y,{d:s.d,k:id,v:1})));
+  ['1','2','3'].forEach(y=>{ if(meta.cuts[y]) emit('cut',y,{cut:meta.cuts[y]}); });
+}
+function backfillOnce(){
+  if(load(LS2.backfill,false)) return;
+  localStorage.setItem(LS2.backfill,JSON.stringify(true));
+  publishState();
+}
+function updateSyncLine(){
+  let line='';
+  if(!SYNC.enabled) line='';
+  else if(!navigator.onLine) line='مش متصل بالنت — كل حاجة بتتحفظ على الجهاز وهتتزامن لما النت يرجع.';
+  else if(evQueue.length>0) line='بيحصل مزامنة… ('+evQueue.length+' في الانتظار)';
+  else if(syncState.lastPull) line='متزامن مع باقي الخدام ✓';
+  else line='المزامنة شغالة — أول تحديث في الطريق.';
+  if(ui.syncLine!==line){ ui.syncLine=line; render(); }
+}
+window.addEventListener('online',()=>{ flushQueue(); pullRemote(); });
+window.addEventListener('offline',()=>{ updateSyncLine(); });
+setInterval(()=>{ flushQueue(); pullRemote(); },60000);
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ flushQueue(); pullRemote(); } });
+
 /* ---------- actions ---------- */
 function go(route){ ui.route=route; ui.open=null; ui.search=''; ui.confirmDelSession=null; ui.confirmDelKid=null; ui.confirmCycle=false; render(); window.scrollTo(0,0); }
 function setYearTab(y){ ui.year=y; ui.open=null; ui.search=''; ui.confirmCycle=false; render(); }
@@ -159,28 +260,38 @@ function openSession(d){ ui.open=d; ui.search=''; ui.focusSearch=true; render();
 function closeMarking(){ ui.open=null; ui.search=''; render(); }
 function toggleKid(id){
   const s=sessions.find(x=>x.d===ui.open&&x.y===ui.year); if(!s) return;
-  s.p = s.p.includes(id) ? s.p.filter(p=>p!==id) : [...s.p,id];
+  const was=s.p.includes(id);
+  s.p = was ? s.p.filter(p=>p!==id) : [...s.p,id];
+  emit('att',ui.year,{d:ui.open,k:id,v:was?0:1});
   save(); ui.focusSearch = ui.search!==''; render();
 }
 function markAll(all){
   const s=sessions.find(x=>x.d===ui.open&&x.y===ui.year); if(!s) return;
-  s.p = all ? yearKids(ui.year).map(k=>k.i) : [];
+  const target = all ? yearKids(ui.year).map(k=>k.i) : [];
+  const before=new Set(s.p);
+  s.p = target;
+  target.forEach(id=>{ if(!before.has(id)) emit('att',ui.year,{d:ui.open,k:id,v:1}); });
+  before.forEach(id=>{ if(!target.includes(id)) emit('att',ui.year,{d:ui.open,k:id,v:0}); });
   save(); render();
 }
 function askDelSession(d){ ui.confirmDelSession=d; render(); }
-function delSession(d){ sessions=sessions.filter(s=>!(s.d===d&&s.y===ui.year)); ui.confirmDelSession=null; if(ui.open===d) ui.open=null; save(); render(); }
+function delSession(d){ sessions=sessions.filter(s=>!(s.d===d&&s.y===ui.year)); emit('delsession',ui.year,{d:d}); ui.confirmDelSession=null; if(ui.open===d) ui.open=null; save(); render(); }
 function setSearch(v){ ui.search=v; ui.focusSearch=true; render(); }
 function setName(v){ ui.name=v; }
 function addKid(){
   const t=ui.name.trim(); if(!t) return;
-  kids=[...kids,{i:meta.next,n:t,y:ui.year,a:todayISO()}];
+  const nid=Date.now()+Math.floor(Math.random()*1000);
+  kids=[...kids,{i:nid,n:t,y:ui.year,a:todayISO()}];
   meta={...meta,next:meta.next+1};
+  emit('add',ui.year,{k:nid,n:t,a:todayISO()});
   ui.name=''; ui.added=true; save(); render();
 }
 function askDelKid(id){ ui.confirmDelKid=id; render(); }
 function delKid(id){
-  kids=kids.filter(k=>k.i!==id);
+  const k=kids.find(x=>x.i===id);
+  kids=kids.filter(x=>x.i!==id);
   sessions=sessions.map(s=>({...s,p:s.p.filter(p=>p!==id)}));
+  if(k) emit('del',k.y,{k:id});
   ui.confirmDelKid=null; save(); render();
 }
 function startEdit(id){
@@ -191,7 +302,10 @@ function setEditName(v){ ui.editName=v; }
 function setEditYear(v){ ui.editYear=v; render(); }
 function saveEdit(){
   if(ui.editId===null||!ui.editName.trim()) return;
-  kids=kids.map(k=>k.i===ui.editId?{...k,n:ui.editName.trim()}:k);
+  const newName=ui.editName.trim();
+  const ek=kids.find(k=>k.i===ui.editId);
+  kids=kids.map(k=>k.i===ui.editId?{...k,n:newName}:k);
+  if(ek&&ek.n!==newName) emit('edit',ek.y,{k:ek.i,n:newName});
   ui.editId=null; save(); render();
 }
 function cancelEdit(){ ui.editId=null; render(); }
@@ -199,7 +313,7 @@ function askEndCycle(){ ui.confirmCycle=true; render(); }
 function cancelEndCycle(){ ui.confirmCycle=false; render(); }
 function endCycle(){
   const last=sortSessions(sessions.filter(s=>s.y===ui.year)).slice(-1)[0];
-  if(last){ const cuts={...meta.cuts}; cuts[ui.year]=last.d; meta={...meta,cuts}; }
+  if(last){ const cuts={...meta.cuts}; cuts[ui.year]=last.d; meta={...meta,cuts}; emit('cut',ui.year,{cut:last.d}); }
   ui.confirmCycle=false; save(); render();
 }
 function makeBackup(scope){
@@ -273,7 +387,7 @@ function applyImport(){
     kids=p.kids; sessions=p.sessions;
     meta={cuts:p.cuts,next:p.next,lastBackup:new Date().toISOString()};
   }
-  ui.pending=null; ui.importText=''; ui.restored=true; save(); render();
+  ui.pending=null; ui.importText=''; ui.restored=true; save(); publishState(); render();
 }
 
 /* ---------- views ---------- */
@@ -486,12 +600,17 @@ function render(){
     yearTabs()+
     '<div class="nav">'+navBtn('home','الحضور')+navBtn('kids','الأطفال')+navBtn('reports','التقارير')+navBtn('backup','النسخة الاحتياطية')+'</div>'+
     '<span class="saved">'+(ui.savedFlash?'<b>اتحفظ ✓</b> كل تغيير بيتحفظ تلقائيًا على الجهاز ده.':'كل تغيير بيتحفظ تلقائيًا على الجهاز ده.')+'</span>'+
+    '<span class="saved">'+esc(ui.syncLine||'')+'</span>'+
     body+
     '<div class="closing">البيانات محفوظة على الجهاز ده بس، ومتتحفظ تلقائيًا مع كل تغيير. اعمل نسخة احتياطية من صفحة النسخة الاحتياطية كل أسبوع.</div>';
   if(ui.focusSearch){ ui.focusSearch=false; const el=document.getElementById('search'); if(el){ el.focus(); el.setSelectionRange(el.value.length,el.value.length); } }
 }
 
 render();
+backfillOnce();
+updateSyncLine();
+flushQueue();
+pullRemote();
 
 
 
@@ -504,4 +623,4 @@ if ('serviceWorker' in navigator) {
 }
 </script>
 </body>
-</html>
+  </html>
