@@ -218,8 +218,11 @@ async function flushQueue(){
   }catch(e){}
   flushing=false; updateSyncLine();
 }
+let pulling=false;
 async function pullRemote(){
   if(!SYNC.enabled||!passcode()||!navigator.onLine) return 'skip';
+  if(pulling) return 'busy';
+  pulling=true;
   try{
     const d=await jsonp(SYNC.url+'?op=pull&pass='+encodeURIComponent(passcode())+'&t='+Date.now());
     if(!d||d.ok!==true){
@@ -246,6 +249,7 @@ async function pullRemote(){
     updateSyncLine();
     return 'ok';
   }catch(e){ return 'err'; }
+  finally{ pulling=false; }
 }
 async function syncCycle(){ const r=await pullRemote(); if(r==='ok') await flushQueue(); }
 function submitPass(){
@@ -276,7 +280,7 @@ function updateSyncLine(){
   else if(syncState.auth==='bad') line='الكود مش مظبوط — البيانات محفوظة على الموبايل ده بس لحد ما تكتب الكود الصح.';
   else if(syncState.auth==='rate') line='محاولات كتير — استنى شوية وجرب تاني.';
   else if(!navigator.onLine) line='مش متصل بالنت — كل حاجة بتتحفظ على الجهاز وهتتزامن لما النت يرجع.';
-  else if(evQueue.length>0) line='بيحصل مزامنة… ('+evQueue.length+' في الانتظار)';
+  else if(evQueue.length>0) line='بيحصل مزامنة…';
   else if(syncState.lastPull) line='متزامن مع باقي الخدام ✓';
   else line='المزامنة شغالة — أول تحديث في الطريق.';
   if(ui.syncLine!==line){ ui.syncLine=line; render(); }
@@ -547,6 +551,12 @@ function viewKids(){
   YEARS.forEach(y=>{
     const ykids=yearKids(y);
     h+='<div class="group"><h2>أطفال '+esc(YEAR_LABELS[y])+' ('+ykids.length+')</h2>';
+    if(y!==ui.addYear){
+      if(ykids.length) h+='<span class="caption"><button class="btn ghost small" onclick="setAddYear('+y+')">اعرض القايمة</button></span>';
+      else h+='<span class="caption">لسه مفيش أطفال في السنة دي.</span>';
+      h+='</div>';
+      return;
+    }
     if(ykids.length===0) h+='<span class="caption">لسه مفيش أطفال في السنة دي. ضيف أول طفل من الفورم فوق.</span>';
     ykids.forEach(k=>{ h+=kidRow(k); });
     h+='</div>';
