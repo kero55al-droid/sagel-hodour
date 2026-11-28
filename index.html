@@ -147,12 +147,7 @@ function save(){
 }
 
 /* ---------- shared sync (Google Sheet event log) ---------- */
-const SYNC = {
-  formPost: 'https://docs.google.com/forms/d/e/1FAIpQLSc4fPamteMx5fIComxIdOWMqHiACTMT8C2sv9T51V3b8WSSKg/formResponse',
-  entry: { id:'entry.1855973833', ts:'entry.843954373', kind:'entry.1348944004', year:'entry.460154635', payload:'entry.161775634' },
-  gviz: 'https://docs.google.com/spreadsheets/d/1mASOrJWCVmNOEYYzodiLeCVCxi_DrkKTXtoZiZBSXL4/gviz/tq?tqx=out:json&headers=1&gid=751521511',
-  enabled: true
-};
+const SYNC = { enabled:false };
 const LS2 = { applied:'att-applied.v1', queue:'att-queue.v1', device:'att-device.v1', backfill:'att-backfill.v1' };
 function deviceId(){ let d=load(LS2.device,null); if(!d){ d='d'+Math.random().toString(36).slice(2,9); localStorage.setItem(LS2.device,JSON.stringify(d)); } return d; }
 let evApplied = new Set(load(LS2.applied,[]));
@@ -183,59 +178,22 @@ function applyEvent(ev){
   else if(ev.kind==='cut'){ const c={...meta.cuts}; if(!c[ev.year]||p.cut>c[ev.year]){ c[ev.year]=p.cut; meta={...meta,cuts:c}; } }
 }
 let flushing=false;
-async function flushQueue(){
-  updateSyncLine();
-  if(flushing||!navigator.onLine||!evQueue.length||!SYNC.enabled) return;
-  flushing=true;
-  while(evQueue.length&&navigator.onLine){
-    const ev=evQueue[0];
-    try{
-      const body=new URLSearchParams();
-      body.append(SYNC.entry.id, ev.id); body.append(SYNC.entry.ts, ev.ts);
-      body.append(SYNC.entry.kind, ev.kind); body.append(SYNC.entry.year, ev.year);
-      body.append(SYNC.entry.payload, JSON.stringify(ev.payload));
-      await fetch(SYNC.formPost,{method:'POST',mode:'no-cors',body:body});
-      evQueue.shift(); saveEv();
-    }catch(e){ break; }
-  }
-  flushing=false; syncState.pending=evQueue.length; updateSyncLine();
-}
-async function pullRemote(){
-  if(!navigator.onLine||!SYNC.enabled) return;
-  try{
-    const r=await fetch(SYNC.gviz);
-    const t=await r.text();
-    const m=t.match(/setResponse\(([\s\S]*)\);?\s*$/);
-    if(!m) return;
-    const data=JSON.parse(m[1]);
-    const cols=(data.table.cols||[]).map(c=>c.label);
-    const ix={ id:cols.indexOf('id'), ts:cols.indexOf('ts'), kind:cols.indexOf('kind'), year:cols.indexOf('year'), payload:cols.indexOf('payload') };
-    if(ix.id<0||ix.kind<0) return;
-    let changed=false;
-    for(const row of (data.table.rows||[])){
-      const cell=i=>i>=0&&row.c[i]?row.c[i].v:null;
-      const id=cell(ix.id); if(!id||evApplied.has(id)) continue;
-      evApplied.add(id);
-      try{ applyEvent({id:id, ts:cell(ix.ts), kind:cell(ix.kind), year:String(cell(ix.year)), payload:JSON.parse(cell(ix.payload)||'{}')}); changed=true; }catch(e){}
-    }
-    saveEv();
-    if(changed){ save(); render(); }
-    syncState.lastPull=new Date().toISOString(); updateSyncLine();
-  }catch(e){}
-}
+async function flushQueue(){ updateSyncLine(); }
+async function pullRemote(){ }
 function publishState(){
   kids.forEach(k=>emit('add',k.y,{k:k.i,n:k.n,a:k.a}));
   sortSessions(sessions).forEach(s=>s.p.forEach(id=>emit('att',s.y,{d:s.d,k:id,v:1})));
   ['1','2','3'].forEach(y=>{ if(meta.cuts[y]) emit('cut',y,{cut:meta.cuts[y]}); });
 }
 function backfillOnce(){
+  if(!SYNC.enabled) return;
   if(load(LS2.backfill,false)) return;
   localStorage.setItem(LS2.backfill,JSON.stringify(true));
   publishState();
 }
 function updateSyncLine(){
   let line='';
-  if(!SYNC.enabled) line='';
+  if(!SYNC.enabled) line='التزامن متوقف — البيانات محفوظة على الموبايل ده بس، ومش بتوصل لباقي الخدام.';
   else if(!navigator.onLine) line='مش متصل بالنت — كل حاجة بتتحفظ على الجهاز وهتتزامن لما النت يرجع.';
   else if(evQueue.length>0) line='بيحصل مزامنة… ('+evQueue.length+' في الانتظار)';
   else if(syncState.lastPull) line='متزامن مع باقي الخدام ✓';
@@ -593,7 +551,7 @@ function viewReports(){
 
 function viewBackup(){
   let h=yearChips()+'<div class="group"><h2>النسخة الاحتياطية</h2>';
-  h+='<p style="font-size:14px;color:var(--ink2)">البيانات بتتزامن تلقائيًا بين موبايلات الخدام طالما في نت، فمش محتاجين تبعتوا نسخ لبعض. وبرضه خد نسخة احتياطية من كل سنة من هنا كل أسبوع للاحتياط. الاسترجاع بيستبدل بيانات السنة دي بس من غير ما يبوظ السنين التانية.</p>';
+  h+='<p style="font-size:14px;color:var(--ink2)">البيانات محفوظة على الموبايل ده بس — التزامن بين موبايلات الخدام متوقف دلوقتي. عشان كده الأحسن إن كل سنة تتسجل من موبايل واحد، وتاخد نسخة احتياطية من السنة دي كل أسبوع. لو الموبايل اتغير، استرجع نسخة السنة على الموبايل الجديد — والاسترجاع بيستبدل بيانات السنة دي بس من غير ما يبوظ السنين التانية.</p>';
   h+='<span class="caption">'+(meta.lastBackup?'آخر نسخة اتجهزت على الجهاز ده: '+new Date(meta.lastBackup).toLocaleDateString('ar-EG-u-nu-latn',{day:'numeric',month:'long'}):'لسه معملتش نسخة احتياطية على الجهاز ده.')+'</span>';
   h+='<div class="actions">'+
     '<button class="btn primary" onclick="makeBackup(\'year\')">نسخة '+esc(YEAR_LABELS[ui.year])+' بس</button>'+
@@ -632,7 +590,7 @@ function render(){
     '<span class="saved">'+(ui.savedFlash?'<b>اتحفظ ✓</b> كل تغيير بيتحفظ تلقائيًا على الجهاز ده.':'كل تغيير بيتحفظ تلقائيًا على الجهاز ده.')+'</span>'+
     '<span class="saved">'+esc(ui.syncLine||'')+'</span>'+
     body+
-    '<div class="closing">البيانات بتتحفظ تلقائيًا مع كل تغيير، وبتتزامن مع باقي الخدام أول ما يكون في نت. وبرضه اعمل نسخة احتياطية من صفحة النسخة الاحتياطية كل أسبوع.</div>';
+    '<div class="closing">البيانات بتتحفظ تلقائيًا على الموبايل ده مع كل تغيير. اعمل نسخة احتياطية من صفحة النسخة الاحتياطية كل أسبوع عشان تبقى في أمان.</div>';
   if(ui.focusSearch){ ui.focusSearch=false; const el=document.getElementById('search'); if(el){ el.focus(); el.setSelectionRange(el.value.length,el.value.length); } }
 }
 
