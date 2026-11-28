@@ -201,10 +201,17 @@ async function flushQueue(){
   if(flushing||!SYNC.enabled||!passcode()||!navigator.onLine||!evQueue.length||syncState.auth!=='ok') return;
   flushing=true;
   try{
-    while(evQueue.length&&navigator.onLine&&syncState.auth==='ok'){
+    let rounds=0;
+    while(evQueue.length&&navigator.onLine&&syncState.auth==='ok'&&rounds<8){
+      rounds++;
       const batch=evQueue.slice(0,25);
-      await fetch(SYNC.url,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({op:'push',pass:passcode(),events:batch})});
-      break;
+      const before=evQueue.length;
+      try{
+        await fetch(SYNC.url,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({op:'push',pass:passcode(),events:batch})});
+      }catch(e){ break; }
+      const r=await pullRemote();
+      if(r!=='ok') break;
+      if(evQueue.length>=before) break;
     }
   }catch(e){}
   flushing=false; updateSyncLine();
