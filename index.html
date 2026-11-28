@@ -277,7 +277,7 @@ function markAll(all){
 function askDelSession(d){ ui.confirmDelSession=d; render(); }
 function delSession(d){ sessions=sessions.filter(s=>!(s.d===d&&s.y===ui.year)); emit('delsession',ui.year,{d:d}); ui.confirmDelSession=null; if(ui.open===d) ui.open=null; save(); render(); }
 function setSearch(v){ ui.search=v; ui.focusSearch=true; render(); }
-function setName(v){ ui.name=v; }
+function setName(v){ ui.name=v; const b=document.getElementById('addKidBtn'); if(b) b.disabled=(v.trim()===''); }
 function addKid(){
   const t=ui.name.trim(); if(!t) return;
   const nid=Date.now()+Math.floor(Math.random()*1000);
@@ -455,7 +455,7 @@ function viewKids(){
   let h='<div class="group"><h2>إضافة طفل جديد في '+esc(YEAR_LABELS[ui.year])+'</h2><div class="addcard">';
   h+='<div class="field"><span class="fieldlabel">اسم الطفل</span>'+
     '<input type="text" value="'+esc(ui.name)+'" oninput="setName(this.value)" placeholder="اكتب الاسم"></div>';
-  h+='<div class="actions"><button class="btn primary" onclick="addKid()"'+(ui.name.trim()===''?' disabled':'')+'>إضافة الطفل</button>';
+  h+='<div class="actions"><button class="btn primary" id="addKidBtn" onclick="addKid()"'+(ui.name.trim()===''?' disabled':'')+'>إضافة الطفل</button>';
   if(ui.added) h+='<span class="caption">تمت الإضافة، ضيف اللي بعده.</span>';
   h+='</div></div></div>';
   h+='<div class="group"><h2>أطفال '+esc(YEAR_LABELS[ui.year])+' ('+ykids.length+')</h2>';
