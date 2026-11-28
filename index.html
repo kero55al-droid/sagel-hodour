@@ -829,6 +829,7 @@ function viewPoints(){
     } else {
       const list=ykids.map(k=>({k:k,t:ptsTotals(k.i,useSince)})).sort((a,b)=>b.t.total-a.t.total);
       if(list.every(x=>x.t.total===0)) h+='<span class="caption">لسه مفيش نقاط متسجلة. سجّل نقاط من تبويب تسجيل النقاط.</span>';
+      else {
       const medals=['🥇','🥈','🥉'];
       list.slice(0,30).forEach((x,idx)=>{
         if(x.t.total===0&&idx>9) return;
@@ -836,6 +837,7 @@ function viewPoints(){
           '<span class="rowname">'+esc(x.k.n)+'</span></div><span class="boardpts">'+x.t.total+' نقطة</span></div>'+
           (x.t.total>0?'<span class="caption">حضور '+x.t.a+' · آية '+x.t.v+' · مشاركة '+x.t.p+'</span>':'');
       });
+      }
     }
     h+='</div>';
   }
