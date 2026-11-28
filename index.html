@@ -248,26 +248,32 @@ setInterval(()=>{ flushQueue(); pullRemote(); },60000);
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ flushQueue(); pullRemote(); } });
 
 /* ---------- actions ---------- */
-function go(route){ ui.route=route; ui.open=null; ui.search=''; ui.confirmDelSession=null; ui.confirmDelKid=null; ui.confirmCycle=false; render(); window.scrollTo(0,0); }
-function setYearTab(y){ ui.year=y; ui.open=null; ui.search=''; ui.confirmCycle=false; render(); }
+function go(route){ ui.route=route; ui.search=''; ui.confirmDelSession=null; ui.confirmDelKid=null; ui.confirmCycle=false; render(); window.scrollTo(0,0); }
+function setYearTab(y){ ui.year=y; ui.search=''; ui.confirmCycle=false; ui.confirmDelSession=null; render(); }
 function setAddYear(y){ ui.addYear=y; ui.added=false; render(); }
 function setDate(v){ ui.date=v; render(); }
 function startSession(){
   if(!ui.date) return;
-  if(!sessions.some(s=>s.d===ui.date&&s.y===ui.year)) { sessions=[...sessions,{d:ui.date,y:ui.year,p:[]}]; save(); }
+  [1,2,3].forEach(y=>{
+    if(yearKids(y).length>0 && !sessions.some(s=>s.d===ui.date&&s.y===y)) sessions=[...sessions,{d:ui.date,y:y,p:[]}];
+  });
+  save();
   ui.open=ui.date; ui.search=''; ui.focusSearch=true; render();
 }
 function openSession(d){ ui.open=d; ui.search=''; ui.focusSearch=true; render(); }
 function closeMarking(){ ui.open=null; ui.search=''; render(); }
 function toggleKid(id){
-  const s=sessions.find(x=>x.d===ui.open&&x.y===ui.year); if(!s) return;
+  const k=kids.find(x=>x.i===id); const y=k?k.y:ui.year;
+  let s=sessions.find(x=>x.d===ui.open&&x.y===y);
+  if(!s){ s={d:ui.open,y:y,p:[]}; sessions=[...sessions,s]; }
   const was=s.p.includes(id);
   s.p = was ? s.p.filter(p=>p!==id) : [...s.p,id];
-  emit('att',ui.year,{d:ui.open,k:id,v:was?0:1});
+  emit('att',y,{d:ui.open,k:id,v:was?0:1});
   save(); ui.focusSearch = ui.search!==''; render();
 }
 function markAll(all){
-  const s=sessions.find(x=>x.d===ui.open&&x.y===ui.year); if(!s) return;
+  let s=sessions.find(x=>x.d===ui.open&&x.y===ui.year);
+  if(!s){ s={d:ui.open,y:ui.year,p:[]}; sessions=[...sessions,s]; }
   const target = all ? yearKids(ui.year).map(k=>k.i) : [];
   const before=new Set(s.p);
   s.p = target;
@@ -276,7 +282,7 @@ function markAll(all){
   save(); render();
 }
 function askDelSession(d){ ui.confirmDelSession=d; render(); }
-function delSession(d){ sessions=sessions.filter(s=>!(s.d===d&&s.y===ui.year)); emit('delsession',ui.year,{d:d}); ui.confirmDelSession=null; if(ui.open===d) ui.open=null; save(); render(); }
+function delSession(d){ sessions=sessions.filter(s=>!(s.d===d&&s.y===ui.year)); emit('delsession',ui.year,{d:d}); ui.confirmDelSession=null; if(ui.open===d && !sessions.some(s=>s.d===d)) ui.open=null; save(); render(); }
 function setSearch(v){ ui.search=v; ui.focusSearch=true; render(); }
 function setName(v){ ui.name=v; const b=document.getElementById('addKidBtn'); if(b) b.disabled=(v.trim()===''); }
 function addKid(){
@@ -407,40 +413,54 @@ function starSvg(){ return '<svg class="star" viewBox="0 0 24 24"><path d="M12 2
 
 function viewHome(){
   const ykids=yearKids(ui.year);
-  const sorted=sortSessions(sessions.filter(s=>s.y===ui.year));
-  let h='';
-  if(ykids.length===0){
-    return yearChips()+'<div class="group"><h2>الحضور · '+esc(YEAR_LABELS[ui.year])+'</h2>'+
-      '<div class="notice"><b>لسه مفيش أطفال متسجلين في '+esc(YEAR_LABELS[ui.year])+'</b>الأول ضيف أسماء الأطفال من صفحة الأطفال، وبعدها ارجع سجّل الحضور من هنا.</div>'+
-      '<button class="btn secondary" onclick="go(\'kids\')">إضافة طفل جديد</button></div>';
-  }
-  h+=yearChips()+'<div class="group"><h2>تسجيل حضور · '+esc(YEAR_LABELS[ui.year])+'</h2>';
-  const open=ui.open?sorted.find(s=>s.d===ui.open):null;
+  const open=ui.open||null;
+  let h=yearChips();
   if(open){
-    const visible=ykids.filter(k=>ui.search.trim()===''||k.n.includes(ui.search.trim()));
-    h+='<div class="markhead"><span class="markdate">'+esc(fmtDate(open.d))+'</span><span class="markcount">'+open.p.length+' من '+ykids.length+' حاضر</span></div>';
-    h+='<div class="field"><input id="search" type="text" placeholder="ابحث بالاسم وسجّل بسرعة" value="'+esc(ui.search)+'" oninput="setSearch(this.value)"></div>';
-    h+='<div class="kidlist">';
-    visible.forEach(k=>{
-      const present=open.p.includes(k.i);
-      h+='<button class="kid'+(present?' present':'')+'" onclick="toggleKid('+k.i+')">'+
-        '<span class="check">'+(present?'✓':'')+'</span>'+
-        '<span class="body"><span class="name">'+esc(k.n)+'</span></span>'+
-        '<span class="state">'+(present?'حاضر':'غايب')+'</span></button>';
-    });
-    if(visible.length===0) h+='<span class="caption">مفيش طفل بالاسم ده في قايمة '+esc(YEAR_LABELS[ui.year])+'.</span>';
-    h+='</div><div class="actions">'+
+    const todaySessions=sessions.filter(s=>s.d===open);
+    const presentTotal=todaySessions.reduce((a,s)=>a+s.p.length,0);
+    const cur=todaySessions.find(s=>s.y===ui.year)||null;
+    h+='<div class="group"><h2>تسجيل الحضور</h2>';
+    h+='<div class="markhead"><span class="markdate">'+esc(fmtDate(open))+'</span><span class="markcount">'+presentTotal+' من '+kids.length+' حاضر · كل السنين</span></div>';
+    if(ykids.length===0){
+      h+='<span class="caption">مفيش أطفال متسجلين في '+esc(YEAR_LABELS[ui.year])+' لسه. اختار سنة تانية من فوق، أو ضيف أطفال من صفحة الأطفال من غير ما تقفل التسجيل.</span>';
+    } else {
+      const plist=cur?cur.p:[];
+      const visible=ykids.filter(k=>ui.search.trim()===''||k.n.includes(ui.search.trim()));
+      h+='<div class="field"><input id="search" type="text" placeholder="ابحث بالاسم وسجّل بسرعة" value="'+esc(ui.search)+'" oninput="setSearch(this.value)"></div>';
+      h+='<div class="kidlist">';
+      visible.forEach(k=>{
+        const present=plist.includes(k.i);
+        h+='<button class="kid'+(present?' present':'')+'" onclick="toggleKid('+k.i+')">'+
+          '<span class="check">'+(present?'✓':'')+'</span>'+
+          '<span class="body"><span class="name">'+esc(k.n)+'</span></span>'+
+          '<span class="state">'+(present?'حاضر':'غايب')+'</span></button>';
+      });
+      if(visible.length===0) h+='<span class="caption">مفيش طفل بالاسم ده في قايمة '+esc(YEAR_LABELS[ui.year])+'.</span>';
+      h+='</div>';
+    }
+    h+='<div class="actions">'+
       '<button class="btn secondary small" onclick="markAll(true)">الكل حاضر</button>'+
       '<button class="btn secondary small" onclick="markAll(false)">تصفير الكل</button>'+
       '<button class="btn primary small" onclick="closeMarking()">إنهاء التسجيل</button></div>';
+    h+='<span class="caption">التسجيل مفتوح لكل السنين: بدّل بين السنين من فوق وسجّل عادي، واضغط إنهاء التسجيل في آخر الاجتماع.</span>';
+    h+='</div>';
   } else {
-    h+='<div class="field"><span class="fieldlabel">تاريخ الاجتماع</span>'+
-      '<input class="date" dir="ltr" type="date" value="'+esc(ui.date)+'" onchange="setDate(this.value)"></div>';
-    h+='<button class="btn primary" onclick="startSession()">'+(sorted.some(s=>s.d===ui.date)?'فتح حضور اليوم ده':'بدء تسجيل الحضور')+'</button>';
-    h+='<span class="caption">اضغط على اسم الطفل عشان يتسجل حاضر، واضغط تاني لو غلطت.</span>';
+    if(kids.length===0){
+      h+='<div class="group"><h2>الحضور</h2>'+
+        '<div class="notice"><b>لسه مفيش أطفال متسجلين</b>الأول ضيف أسماء الأطفال من صفحة الأطفال، وبعدها ارجع سجّل الحضور من هنا.</div>'+
+        '<button class="btn secondary" onclick="go(\'kids\')">إضافة طفل جديد</button></div>';
+    } else {
+      h+='<div class="group"><h2>تسجيل الحضور</h2>';
+      h+='<div class="field"><span class="fieldlabel">تاريخ الاجتماع</span>'+
+        '<input class="date" dir="ltr" type="date" value="'+esc(ui.date)+'" onchange="setDate(this.value)"></div>';
+      h+='<button class="btn primary" onclick="startSession()">'+(sessions.some(s=>s.d===ui.date)?'فتح حضور اليوم ده':'بدء تسجيل الحضور')+'</button>';
+      h+='<span class="caption">التسجيل بيتفتح مرة واحدة للاجتماع كله (كل السنين مع بعض). اضغط على اسم الطفل عشان يتسجل حاضر، واضغط تاني لو غلطت.</span>';
+      h+='</div>';
+    }
   }
-  h+='</div><div class="group"><h2>اجتماعات '+esc(YEAR_LABELS[ui.year])+' المسجلة</h2>';
-  if(sorted.length===0) h+='<span class="caption">لسه مفيش اجتماعات متسجلة للسنة دي. اختار التاريخ فوق وابدأ التسجيل.</span>';
+  const sorted=sortSessions(sessions.filter(s=>s.y===ui.year));
+  h+='<div class="group"><h2>اجتماعات '+esc(YEAR_LABELS[ui.year])+' المسجلة</h2>';
+  if(sorted.length===0) h+='<span class="caption">لسه مفيش اجتماعات متسجلة للسنة دي.</span>';
   [...sorted].reverse().forEach(s=>{
     h+='<div class="row"><div class="rowinfo"><span class="rowname">'+esc(fmtDate(s.d))+'</span>'+
       '<span class="rowmeta">حاضر '+s.p.length+' من '+ykids.length+'</span></div><div class="actions">';
