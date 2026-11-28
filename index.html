@@ -124,7 +124,7 @@ if(!meta.cuts) meta = { cuts:{1:null,2:null,3:null}, next:meta.next||1, lastBack
 const ui = {
   route:'home', year:1, date:todayISO(), open:null, search:'', focusSearch:false,
   confirmDelSession:null, confirmDelKid:null,
-  name:'', added:false,
+  name:'', added:false, addYear:1,
   editId:null, editName:'', editYear:'1',
   confirmCycle:false,
   exportText:'', importText:'', importError:'', pending:null, restored:false, copied:false,
@@ -250,6 +250,7 @@ document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ flushQu
 /* ---------- actions ---------- */
 function go(route){ ui.route=route; ui.open=null; ui.search=''; ui.confirmDelSession=null; ui.confirmDelKid=null; ui.confirmCycle=false; render(); window.scrollTo(0,0); }
 function setYearTab(y){ ui.year=y; ui.open=null; ui.search=''; ui.confirmCycle=false; render(); }
+function setAddYear(y){ ui.addYear=y; ui.added=false; render(); }
 function setDate(v){ ui.date=v; render(); }
 function startSession(){
   if(!ui.date) return;
@@ -281,9 +282,9 @@ function setName(v){ ui.name=v; const b=document.getElementById('addKidBtn'); if
 function addKid(){
   const t=ui.name.trim(); if(!t) return;
   const nid=Date.now()+Math.floor(Math.random()*1000);
-  kids=[...kids,{i:nid,n:t,y:ui.year,a:todayISO()}];
+  kids=[...kids,{i:nid,n:t,y:ui.addYear,a:todayISO()}];
   meta={...meta,next:meta.next+1};
-  emit('add',ui.year,{k:nid,n:t,a:todayISO()});
+  emit('add',ui.addYear,{k:nid,n:t,a:todayISO()});
   ui.name=''; ui.added=true; save(); render();
 }
 function askDelKid(id){ ui.confirmDelKid=id; render(); }
@@ -398,6 +399,10 @@ function yearTabs(){
   return '<div class="nav yeartabs">'+
     [1,2,3].map(y=>'<button class="'+(ui.year===y?'on gold':'')+'" onclick="setYearTab('+y+')">'+YEAR_LABELS[y]+'</button>').join('')+'</div>';
 }
+function yearChips(){
+  return '<div class="choices" style="margin:2px 0 10px">'+
+    [1,2,3].map(y=>'<button class="choice'+(ui.year===y?' on':'')+'" onclick="setYearTab('+y+')">'+esc(YEAR_LABELS[y])+'</button>').join('')+'</div>';
+}
 function starSvg(){ return '<svg class="star" viewBox="0 0 24 24"><path d="M12 2.6l2.9 5.9 6.5.95-4.7 4.6 1.1 6.5L12 17.5l-5.8 3.05 1.1-6.5-4.7-4.6 6.5-.95z"/></svg>'; }
 
 function viewHome(){
@@ -405,11 +410,11 @@ function viewHome(){
   const sorted=sortSessions(sessions.filter(s=>s.y===ui.year));
   let h='';
   if(ykids.length===0){
-    return '<div class="group"><h2>الحضور · '+esc(YEAR_LABELS[ui.year])+'</h2>'+
+    return yearChips()+'<div class="group"><h2>الحضور · '+esc(YEAR_LABELS[ui.year])+'</h2>'+
       '<div class="notice"><b>لسه مفيش أطفال متسجلين في '+esc(YEAR_LABELS[ui.year])+'</b>الأول ضيف أسماء الأطفال من صفحة الأطفال، وبعدها ارجع سجّل الحضور من هنا.</div>'+
       '<button class="btn secondary" onclick="go(\'kids\')">إضافة طفل جديد</button></div>';
   }
-  h+='<div class="group"><h2>تسجيل حضور · '+esc(YEAR_LABELS[ui.year])+'</h2>';
+  h+=yearChips()+'<div class="group"><h2>تسجيل حضور · '+esc(YEAR_LABELS[ui.year])+'</h2>';
   const open=ui.open?sorted.find(s=>s.d===ui.open):null;
   if(open){
     const visible=ykids.filter(k=>ui.search.trim()===''||k.n.includes(ui.search.trim()));
@@ -451,36 +456,42 @@ function viewHome(){
 }
 
 function viewKids(){
-  const ykids=yearKids(ui.year);
-  let h='<div class="group"><h2>إضافة طفل جديد في '+esc(YEAR_LABELS[ui.year])+'</h2><div class="addcard">';
-  h+='<div class="field"><span class="fieldlabel">اسم الطفل</span>'+
-    '<input type="text" value="'+esc(ui.name)+'" oninput="setName(this.value)" placeholder="اكتب الاسم"></div>';
-  h+='<div class="actions"><button class="btn primary" id="addKidBtn" onclick="addKid()"'+(ui.name.trim()===''?' disabled':'')+'>إضافة الطفل</button>';
-  if(ui.added) h+='<span class="caption">تمت الإضافة، ضيف اللي بعده.</span>';
-  h+='</div></div></div>';
-  h+='<div class="group"><h2>أطفال '+esc(YEAR_LABELS[ui.year])+' ('+ykids.length+')</h2>';
-  if(ykids.length===0) h+='<span class="caption">لسه مفيش أطفال في السنة دي. ضيف أول طفل من الفورم فوق.</span>';
-  ykids.forEach(k=>{
-    h+='<div class="row">';
+  function kidRow(k){
+    let r='<div class="row">';
     if(ui.editId===k.i){
-      h+='<div style="width:100%"><div class="field"><span class="fieldlabel">الاسم</span>'+
+      r+='<div style="width:100%"><div class="field"><span class="fieldlabel">الاسم</span>'+
         '<input type="text" value="'+esc(ui.editName)+'" oninput="setEditName(this.value)"></div>'+
         '<div class="actions">'+
         '<button class="btn primary small" onclick="saveEdit()">حفظ</button>'+
         '<button class="btn ghost small" onclick="cancelEdit()">إلغاء</button></div></div>';
     } else {
-      h+='<div class="rowinfo"><span class="avatar">'+esc(k.n.trim().charAt(0))+'</span>'+
+      r+='<div class="rowinfo"><span class="avatar">'+esc(k.n.trim().charAt(0))+'</span>'+
         '<span class="rowname">'+esc(k.n)+'</span></div><div class="actions">';
-      h+='<button class="btn secondary small" onclick="startEdit('+k.i+')">تعديل</button>';
+      r+='<button class="btn secondary small" onclick="startEdit('+k.i+')">تعديل</button>';
       if(ui.confirmDelKid===k.i)
-        h+='<button class="btn secondary small" onclick="delKid('+k.i+')">متأكد؟ اضغط للحذف</button>';
+        r+='<button class="btn secondary small" onclick="delKid('+k.i+')">متأكد؟ اضغط للحذف</button>';
       else
-        h+='<button class="btn ghost small" onclick="askDelKid('+k.i+')">حذف</button>';
-      h+='</div>';
+        r+='<button class="btn ghost small" onclick="askDelKid('+k.i+')">حذف</button>';
+      r+='</div>';
     }
+    r+='</div>';
+    return r;
+  }
+  let h='<div class="group"><h2>إضافة طفل جديد</h2><div class="addcard">';
+  h+='<div class="field"><span class="fieldlabel">السنة الدراسية</span><div class="choices">'+
+    [1,2,3].map(y=>'<button class="choice'+(ui.addYear===y?' on':'')+'" onclick="setAddYear('+y+')">'+esc(YEAR_LABELS[y])+'</button>').join('')+'</div></div>';
+  h+='<div class="field"><span class="fieldlabel">اسم الطفل</span>'+
+    '<input type="text" value="'+esc(ui.name)+'" oninput="setName(this.value)" placeholder="اكتب الاسم"></div>';
+  h+='<div class="actions"><button class="btn primary" id="addKidBtn" onclick="addKid()"'+(ui.name.trim()===''?' disabled':'')+'>إضافة الطفل في '+esc(YEAR_LABELS[ui.addYear])+'</button>';
+  if(ui.added) h+='<span class="caption">تمت الإضافة، ضيف اللي بعده.</span>';
+  h+='</div></div></div>';
+  [1,2,3].forEach(y=>{
+    const ykids=yearKids(y);
+    h+='<div class="group"><h2>أطفال '+esc(YEAR_LABELS[y])+' ('+ykids.length+')</h2>';
+    if(ykids.length===0) h+='<span class="caption">لسه مفيش أطفال في السنة دي. ضيف أول طفل من الفورم فوق.</span>';
+    ykids.forEach(k=>{ h+=kidRow(k); });
     h+='</div>';
   });
-  h+='</div>';
   return h;
 }
 
@@ -488,7 +499,7 @@ function viewReports(){
   const ykids=yearKids(ui.year);
   const yearSessions=sessions.filter(s=>s.y===ui.year);
   if(yearSessions.length===0)
-    return '<div class="group"><h2>تقارير '+esc(YEAR_LABELS[ui.year])+'</h2><span class="caption">التقارير هتظهر بعد ما تسجّل حضور أول اجتماع للسنة دي.</span></div>';
+    return yearChips()+'<div class="group"><h2>تقارير '+esc(YEAR_LABELS[ui.year])+'</h2><span class="caption">التقارير هتظهر بعد ما تسجّل حضور أول اجتماع للسنة دي.</span></div>';
   const cycle=cycleSessions(ui.year);
   const stats=ykids.map(k=>({kid:k,...statsFor(k,cycle)}));
   const perfect=stats.filter(s=>s.held>0&&s.attended===s.held);
@@ -499,7 +510,7 @@ function viewReports(){
   const absentLast=lastSession?ykids.filter(k=>!lastSession.p.includes(k.i)):[];
   const complete=cycle.length>=CYCLE_SIZE;
 
-  let h='<div class="group"><h2>الدورة الحالية · '+esc(YEAR_LABELS[ui.year])+'</h2>';
+  let h=yearChips()+'<div class="group"><h2>الدورة الحالية · '+esc(YEAR_LABELS[ui.year])+'</h2>';
   h+='<div class="stats">'+
     '<div class="stat"><span class="num">'+cycle.length+'</span><span class="lbl">'+(cycle.length===1?'اجتماع في الدورة':'اجتماعات في الدورة')+'</span></div>'+
     '<div class="stat"><span class="num">'+overallPct+'٪</span><span class="lbl">متوسط الحضور</span></div>'+
@@ -561,7 +572,7 @@ function viewReports(){
 }
 
 function viewBackup(){
-  let h='<div class="group"><h2>النسخة الاحتياطية</h2>';
+  let h=yearChips()+'<div class="group"><h2>النسخة الاحتياطية</h2>';
   h+='<p style="font-size:14px;color:var(--ink2)">البيانات بتتزامن تلقائيًا بين موبايلات الخدام طالما في نت، فمش محتاجين تبعتوا نسخ لبعض. وبرضه خد نسخة احتياطية من كل سنة من هنا كل أسبوع للاحتياط. الاسترجاع بيستبدل بيانات السنة دي بس من غير ما يبوظ السنين التانية.</p>';
   h+='<span class="caption">'+(meta.lastBackup?'آخر نسخة اتجهزت على الجهاز ده: '+new Date(meta.lastBackup).toLocaleDateString('ar-EG-u-nu-latn',{day:'numeric',month:'long'}):'لسه معملتش نسخة احتياطية على الجهاز ده.')+'</span>';
   h+='<div class="actions">'+
@@ -597,7 +608,6 @@ function render(){
     '<p class="tag">اجتماع إعدادي · الكنيسة الخمسينية</p>'+
     '<p class="intro">سجّل حضور أطفال الاجتماع كل أسبوع، وتابع نسب الحضور والمواظبين المستحقين للمكافأة.</p>'+
     '<div class="hero"><img src="'+HERO+'" alt="أطفال في اجتماع الكنيسة وخادم معهم كتاب"></div>'+
-    yearTabs()+
     '<div class="nav">'+navBtn('home','الحضور')+navBtn('kids','الأطفال')+navBtn('reports','التقارير')+navBtn('backup','النسخة الاحتياطية')+'</div>'+
     '<span class="saved">'+(ui.savedFlash?'<b>اتحفظ ✓</b> كل تغيير بيتحفظ تلقائيًا على الجهاز ده.':'كل تغيير بيتحفظ تلقائيًا على الجهاز ده.')+'</span>'+
     '<span class="saved">'+esc(ui.syncLine||'')+'</span>'+
