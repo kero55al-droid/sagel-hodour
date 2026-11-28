@@ -1,0 +1,27 @@
+name: gen-icons
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  icons:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install renderer
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq librsvg2-bin
+      - name: Render PNG icons
+        run: |
+          rsvg-convert -w 180 -h 180 icon.svg -o icon-180.png
+          rsvg-convert -w 192 -h 192 icon.svg -o icon-192.png
+          rsvg-convert -w 512 -h 512 icon.svg -o icon-512.png
+          rsvg-convert -w 512 -h 512 icon-maskable.svg -o icon-maskable-512.png
+      - name: Commit icons
+        run: |
+          git config user.email "actions@users.noreply.github.com"
+          git config user.name "github-actions"
+          git add icon-180.png icon-192.png icon-512.png icon-maskable-512.png
+          git commit -m "Generate PNG icons from SVG" || echo "nothing to commit"
+          git push
