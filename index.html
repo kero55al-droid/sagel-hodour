@@ -95,30 +95,6 @@ input:focus{outline:2px solid var(--gold);outline-offset:1px;border-color:var(--
 .notice b{display:block;margin-bottom:2px}
 .notice.warn{background:#fdf6e8;border-color:var(--gold)}
 .closing{margin-top:26px;padding-top:14px;border-top:1px solid var(--line);font-size:12px;color:var(--ink2)}
-.bdaybox{padding:14px 16px;border-radius:16px;background:#fdf6e8;border:1.5px solid var(--gold);margin:12px 0}
-.bdaytitle{font-weight:800;color:var(--navy);margin-bottom:6px}
-.bdayrow{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 0;border-bottom:1px dashed var(--line)}
-.bdayrow:last-child{border-bottom:none}
-.bdayname{font-weight:700}
-.bdaymeta{font-size:12px;color:var(--ink2)}
-.ptscard{padding:10px 14px;border:1.5px solid var(--line);border-radius:16px;background:var(--page)}
-.ptsname{font-weight:700;margin-bottom:6px}
-.ptscats{display:flex;gap:6px}
-.ptscat{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px}
-.ptslbl{font-size:11px;color:var(--ink2)}
-.ptsctl{display:flex;align-items:center;gap:6px}
-.pbtn{min-width:40px;min-height:40px;border-radius:12px;border:1.5px solid var(--navy2);background:var(--page);color:var(--navy2);font-size:18px;font-weight:800;cursor:pointer;font-family:inherit}
-.pbtn:active{transform:scale(.94)}
-.pval{min-width:26px;text-align:center;font-weight:800;color:var(--ink2)}
-.pval.on{color:var(--navy)}
-.rank{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:30px;height:30px;border-radius:50%;background:var(--cream);border:1.5px solid var(--line);font-weight:800;font-size:13px;color:var(--ink2)}
-.rank.medal{background:linear-gradient(135deg,var(--gold),var(--gold2));border-color:var(--gold);font-size:15px}
-.boardpts{font-weight:800;color:var(--navy2)}
-.cfgrow{display:flex;align-items:center;gap:8px;padding:6px 0}
-.cfglabel{flex:1;font-weight:700;font-size:14px}
-.bdayrow2{display:flex;gap:8px}
-.bdaypick{flex:1;min-height:48px;padding:10px;font:inherit;font-size:15px;color:var(--ink);background:var(--cream);border:1.5px solid var(--line);border-radius:12px}
-.bulkarea{direction:rtl;text-align:right;font-family:inherit;font-size:14px}
 </style>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0b1d3a">
@@ -138,29 +114,19 @@ const YEARS = [1,2,3,4];
 const YEAR_LABELS = ['بدون سنة','أولى إعدادي','تانية إعدادي','تالتة إعدادي','سادسة ابتدائي'];
 const CYCLE_SIZE = 4;
 const CONFETTI_COLORS = ['#e8c25e','#f4dd9a','#ffffff','#2a3f66','#73a89a'];
-const LS = { kids:'att-kids.v1', sessions:'att-sessions.v1', meta:'att-meta.v1', points:'att-points.v1' };
+const LS = { kids:'att-kids.v1', sessions:'att-sessions.v1', meta:'att-meta.v1' };
 
 function load(key, fallback){ try{ const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }catch(e){ return fallback; } }
 let kids = load(LS.kids, []);
 let sessions = load(LS.sessions, []);
-let pointsLog = load(LS.points, []);
 let meta = load(LS.meta, { cuts:{1:null,2:null,3:null,4:null}, next:1, lastBackup:null });
 if(!meta.cuts) meta = { cuts:{1:null,2:null,3:null,4:null}, next:meta.next||1, lastBackup:meta.lastBackup||null };
-if(!meta.cfg||!meta.cfg.pv) meta = {...meta, cfg:{pv:{a:2,v:3,p:1}}};
-
-const PT_CATS = [
-  {k:'a', label:'الحضور'},
-  {k:'v', label:'حفظ الآية'},
-  {k:'p', label:'المشاركة'}
-];
 
 const ui = {
   route:'home', year:1, date:todayISO(), open:null, search:'', focusSearch:false,
   confirmDelSession:null, confirmDelKid:null,
   name:'', added:false, addYear:1,
-  editId:null, editName:'', editYear:'1', editBdayD:'', editBdayM:'', editTeam:'',
-  ptsDate:todayISO(), ptsTab:'mark', boardPeriod:'total', boardMode:'kids', showCfg:false,
-  bulkOpen:false, bulkText:'', bulkResult:null,
+  editId:null, editName:'', editYear:'1',
   confirmCycle:false,
   exportText:'', importText:'', importError:'', pending:null, restored:false, copied:false,
   savedFlash:false, passInput:'', passError:false
@@ -177,7 +143,6 @@ function statsFor(kid, cycle){ const attended=cycle.filter(s=>s.p.includes(kid.i
 function save(){
   localStorage.setItem(LS.kids, JSON.stringify(kids));
   localStorage.setItem(LS.sessions, JSON.stringify(sessions));
-  localStorage.setItem(LS.points, JSON.stringify(pointsLog));
   localStorage.setItem(LS.meta, JSON.stringify(meta));
   ui.savedFlash = true;
 }
@@ -207,7 +172,7 @@ function applyEvent(ev){
   const y=Number(ev.year);
   if(ev.kind==='add'){ if(!kids.some(k=>k.i===p.k)) kids=[...kids,{i:p.k,n:p.n,y:y,a:p.a||todayISO()}]; }
   else if(ev.kind==='edit'){ kids=kids.map(k=>k.i===p.k?{...k,n:p.n}:k); }
-  else if(ev.kind==='del'){ kids=kids.filter(k=>k.i!==p.k); sessions=sessions.map(s=>({...s,p:s.p.filter(x=>x!==p.k)})); pointsLog=pointsLog.filter(e=>e.k!==p.k); }
+  else if(ev.kind==='del'){ kids=kids.filter(k=>k.i!==p.k); sessions=sessions.map(s=>({...s,p:s.p.filter(x=>x!==p.k)})); }
   else if(ev.kind==='att'){
     let s=sessions.find(x=>x.d===p.d&&x.y===y);
     if(!s){ s={d:p.d,y:y,p:[]}; sessions=[...sessions,s]; }
@@ -217,9 +182,6 @@ function applyEvent(ev){
   }
   else if(ev.kind==='delsession'){ sessions=sessions.filter(s=>!(s.d===p.d&&s.y===y)); }
   else if(ev.kind==='cut'){ const c={...meta.cuts}; if(!c[ev.year]||p.cut>c[ev.year]){ c[ev.year]=p.cut; meta={...meta,cuts:c}; } }
-  else if(ev.kind==='kidset'){ kids=kids.map(k=>{ if(k.i!==p.k) return k; const u={...k}; if(p.b!==undefined) u.b=p.b||null; if(p.t!==undefined) u.t=p.t||null; return u; }); }
-  else if(ev.kind==='pts'){ if(typeof p.k==='number'&&(p.c==='a'||p.c==='v'||p.c==='p')&&typeof p.d==='string'){ const v=Number(p.v)||0; if(v!==0) pointsLog=[...pointsLog,{k:p.k,c:p.c,v:v,d:p.d}]; } }
-  else if(ev.kind==='cfg'){ if(p.pv){ meta={...meta,cfg:{pv:{a:Math.max(1,Number(p.pv.a)||1),v:Math.max(1,Number(p.pv.v)||1),p:Math.max(1,Number(p.pv.p)||1)}}}; } }
 }
 function jsonp(url){
   return new Promise((resolve,reject)=>{
@@ -300,11 +262,9 @@ function changePass(){ setPass(''); setAuth('unknown'); setLocalOnly(false); ui.
 function useLocalOnly(){ setLocalOnly(true); setAuth('unknown'); render(); }
 function wantPass(){ setLocalOnly(false); ui.passInput=''; ui.passError=false; render(); }
 function publishState(){
-  kids.forEach(k=>{ emit('add',k.y,{k:k.i,n:k.n,a:k.a}); if(k.b||k.t) emit('kidset',k.y,{k:k.i,b:k.b||null,t:k.t||null}); });
+  kids.forEach(k=>emit('add',k.y,{k:k.i,n:k.n,a:k.a}));
   sortSessions(sessions).forEach(s=>s.p.forEach(id=>emit('att',s.y,{d:s.d,k:id,v:1})));
   YEARS.forEach(y=>{ if(meta.cuts[y]) emit('cut',y,{cut:meta.cuts[y]}); });
-  pointsLog.forEach(e=>emit('pts',(kids.find(k=>k.i===e.k)||{y:1}).y,{k:e.k,c:e.c,v:e.v,d:e.d}));
-  if(meta.cfg&&meta.cfg.pv) emit('cfg','0',{pv:meta.cfg.pv});
 }
 function backfillOnce(){
   if(!SYNC.enabled) return;
@@ -381,123 +341,24 @@ function delKid(id){
   const k=kids.find(x=>x.i===id);
   kids=kids.filter(x=>x.i!==id);
   sessions=sessions.map(s=>({...s,p:s.p.filter(p=>p!==id)}));
-  pointsLog=pointsLog.filter(e=>e.k!==id);
   if(k) emit('del',k.y,{k:id});
   ui.confirmDelKid=null; save(); render();
 }
 function startEdit(id){
   const k=kids.find(x=>x.i===id); if(!k) return;
-  ui.editId=id; ui.editName=k.n; ui.editYear=String(k.y);
-  ui.editBdayD=k.b?String(Number(k.b.split('-')[1])):'';
-  ui.editBdayM=k.b?String(Number(k.b.split('-')[0])):'';
-  ui.editTeam=k.t||''; render();
+  ui.editId=id; ui.editName=k.n; ui.editYear=String(k.y); render();
 }
 function setEditName(v){ ui.editName=v; }
 function setEditYear(v){ ui.editYear=v; render(); }
-function setEditBdayD(v){ ui.editBdayD=v; }
-function setEditBdayM(v){ ui.editBdayM=v; }
-function setEditTeam(v){ ui.editTeam=v; }
 function saveEdit(){
   if(ui.editId===null||!ui.editName.trim()) return;
   const newName=ui.editName.trim();
   const ek=kids.find(k=>k.i===ui.editId);
-  const newB=(ui.editBdayD&&ui.editBdayM)?String(ui.editBdayM).padStart(2,'0')+'-'+String(ui.editBdayD).padStart(2,'0'):null;
-  const newT=(ui.editTeam||'').trim()||null;
-  kids=kids.map(k=>k.i===ui.editId?{...k,n:newName,b:newB,t:newT}:k);
-  if(ek){
-    if(ek.n!==newName) emit('edit',ek.y,{k:ek.i,n:newName});
-    if((ek.b||null)!==newB||(ek.t||null)!==newT) emit('kidset',ek.y,{k:ek.i,b:newB,t:newT});
-  }
+  kids=kids.map(k=>k.i===ui.editId?{...k,n:newName}:k);
+  if(ek&&ek.n!==newName) emit('edit',ek.y,{k:ek.i,n:newName});
   ui.editId=null; save(); render();
 }
 function cancelEdit(){ ui.editId=null; render(); }
-
-/* ---------- points & birthdays ---------- */
-function kidById(id){ return kids.find(k=>k.i===id)||null; }
-function ptsOn(kidId,cat,d){ return pointsLog.filter(e=>e.k===kidId&&e.c===cat&&e.d===d).reduce((a,e)=>a+e.v,0); }
-function ptsTotals(kidId,since){ const t={a:0,v:0,p:0,total:0}; pointsLog.forEach(e=>{ if(e.k!==kidId) return; if(since&&e.d<since) return; t[e.c]+=e.v; t.total+=e.v; }); return t; }
-function addPts(kidId,cat,dir){
-  const d=ui.ptsDate; if(!d) return;
-  const kid=kidById(kidId); if(!kid) return;
-  const cur=ptsOn(kidId,cat,d);
-  const step=(meta.cfg&&meta.cfg.pv[cat])||1;
-  let v=dir>0?step:-step;
-  if(cur+v<0) v=-cur;
-  if(v===0) return;
-  pointsLog=[...pointsLog,{k:kidId,c:cat,v:v,d:d}];
-  emit('pts',kid.y,{k:kidId,c:cat,v:v,d:d});
-  save(); render();
-}
-function awardPresentPoints(){
-  const d=ui.ptsDate; if(!d) return;
-  const s=sessions.find(x=>x.d===d&&x.y===ui.year);
-  let added=0;
-  if(s){ yearKids(ui.year).forEach(k=>{
-    if(!s.p.includes(k.i)) return;
-    if(ptsOn(k.i,'a',d)!==0) return;
-    const v=(meta.cfg&&meta.cfg.pv.a)||1;
-    pointsLog=[...pointsLog,{k:k.i,c:'a',v:v,d:d}];
-    emit('pts',ui.year,{k:k.i,c:'a',v:v,d:d});
-    added++;
-  }); }
-  ui.ptsFlash=added;
-  save(); render();
-}
-function setPtsDate(v){ ui.ptsDate=v; ui.ptsFlash=null; render(); }
-function setPtsTab(t){ ui.ptsTab=t; render(); }
-function setBoardPeriod(p){ ui.boardPeriod=p; render(); }
-function setBoardMode(m){ ui.boardMode=m; render(); }
-function toggleCfg(){ ui.showCfg=!ui.showCfg; render(); }
-function setPv(cat,val){
-  const pv={...meta.cfg.pv};
-  pv[cat]=Math.max(1,Math.min(20,Math.round(Number(val))||1));
-  meta={...meta,cfg:{pv:pv}};
-  emit('cfg','0',{pv:pv});
-  save(); render();
-}
-function normName(s){ return String(s||'').replace(/[\u0623\u0625\u0622]/g,'\u0627').replace(/\u0649/g,'\u064A').replace(/\u0629/g,'\u0647').replace(/\s+/g,' ').trim(); }
-function parseDayMonth(s){
-  const m=String(s||'').trim().match(/^(\d{1,2})\s*[\/.\\-]\s*(\d{1,2})$/);
-  if(!m) return null;
-  const d=Number(m[1]), mo=Number(m[2]);
-  if(d<1||d>31||mo<1||mo>12) return null;
-  return String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0');
-}
-function bdayLabel(b){ const parts=String(b).split('-'); const mo=Number(parts[0]), d=Number(parts[1]); try{ return new Date(2026,mo-1,d).toLocaleDateString('ar-EG-u-nu-latn',{day:'numeric',month:'long'}); }catch(e){ return d+'/'+mo; } }
-function bdayDaysAway(b){
-  if(!b) return null;
-  const parts=String(b).split('-'); const mo=Number(parts[0]), d=Number(parts[1]);
-  if(!mo||!d) return null;
-  const now=new Date(); const today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
-  let next=new Date(now.getFullYear(),mo-1,d);
-  if(next<today) next=new Date(now.getFullYear()+1,mo-1,d);
-  return Math.round((next-today)/86400000);
-}
-function upcomingBdays(){
-  return kids.map(k=>({k:k,days:bdayDaysAway(k.b)})).filter(x=>x.days!==null&&x.days<=31).sort((a,b)=>a.days-b.days);
-}
-function toggleBulk(){ ui.bulkOpen=!ui.bulkOpen; ui.bulkResult=null; render(); }
-function setBulkText(v){ ui.bulkText=v; }
-function applyBulkBdays(){
-  const lines=ui.bulkText.split('\n').map(l=>l.trim()).filter(l=>l!=='');
-  const ykids=yearKids(ui.addYear);
-  let matched=0; const missed=[];
-  lines.forEach(line=>{
-    const parts=line.split(/\s*[-\u2013\u060C,]\s*/);
-    if(parts.length<2){ missed.push(line); return; }
-    const dm=parseDayMonth(parts[parts.length-1]);
-    const nm=parts.slice(0,-1).join(' ').trim();
-    if(!dm||!nm){ missed.push(line); return; }
-    const kid=ykids.find(k=>k.n.trim()===nm)||ykids.find(k=>normName(k.n)===normName(nm));
-    if(!kid){ missed.push(line); return; }
-    kids=kids.map(k=>k.i===kid.i?{...k,b:dm}:k);
-    emit('kidset',kid.y,{k:kid.i,b:dm,t:kid.t||null});
-    matched++;
-  });
-  ui.bulkResult={matched:matched,missed:missed};
-  ui.bulkText='';
-  save(); render();
-}
 function askEndCycle(){ ui.confirmCycle=true; render(); }
 function cancelEndCycle(){ ui.confirmCycle=false; render(); }
 function endCycle(){
@@ -508,10 +369,9 @@ function endCycle(){
 function makeBackup(scope){
   if(scope==='year'){
     const y=ui.year;
-    const yIds=new Set(kids.filter(k=>k.y===y).map(k=>k.i));
-    ui.exportText=JSON.stringify({v:2,year:y,kids:kids.filter(k=>k.y===y),sessions:sessions.filter(s=>s.y===y),points:pointsLog.filter(e=>yIds.has(e.k)),cfg:meta.cfg,cut:meta.cuts[y],next:meta.next});
+    ui.exportText=JSON.stringify({v:2,year:y,kids:kids.filter(k=>k.y===y),sessions:sessions.filter(s=>s.y===y),cut:meta.cuts[y],next:meta.next});
   } else {
-    ui.exportText=JSON.stringify({v:2,kids,sessions,points:pointsLog,cfg:meta.cfg,cuts:meta.cuts,next:meta.next});
+    ui.exportText=JSON.stringify({v:2,kids,sessions,cuts:meta.cuts,next:meta.next});
   }
   meta={...meta,lastBackup:new Date().toISOString()};
   ui.copied=false; save(); render();
@@ -539,7 +399,7 @@ function validateImport(){
       if(typeof k.i!=='number'||typeof k.n!=='string') throw new Error('kid');
       let y=YEARS.includes(k.y)?k.y:1;
       if(year!==null) y=year;
-      return {i:k.i,n:k.n,y,a:typeof k.a==='string'?k.a:todayISO(),b:typeof k.b==='string'?k.b:null,t:typeof k.t==='string'?k.t:null};
+      return {i:k.i,n:k.n,y,a:typeof k.a==='string'?k.a:todayISO()};
     });
     const s2=data.sessions.map(s=>{
       if(typeof s.d!=='string'||!Array.isArray(s.p)) throw new Error('session');
@@ -547,21 +407,16 @@ function validateImport(){
       if(year!==null) y=year;
       return {d:s.d,y,p:s.p.filter(p=>typeof p==='number')};
     });
-    const pts2=(Array.isArray(data.points)?data.points:[]).map(e=>{
-      if(!e||typeof e.k!=='number'||(e.c!=='a'&&e.c!=='v'&&e.c!=='p')||typeof e.d!=='string') return null;
-      const v=Number(e.v)||0; return v===0?null:{k:e.k,c:e.c,v:e.v,d:e.d};
-    }).filter(Boolean);
-    const cfg=(data.cfg&&data.cfg.pv)?{pv:{a:Math.max(1,Number(data.cfg.pv.a)||1),v:Math.max(1,Number(data.cfg.pv.v)||1),p:Math.max(1,Number(data.cfg.pv.p)||1)}}:null;
     const maxExisting=Math.max(0,...kids.map(k=>k.i));
     const maxIncoming=Math.max(0,...k2.map(k=>k.i));
     const next=Math.max(maxExisting,maxIncoming)+1;
     if(year!==null){
-      ui.pending={mode:'year',year,kids:k2,sessions:s2,points:pts2,cfg:cfg,next,cut:typeof data.cut==='string'?data.cut:null};
+      ui.pending={mode:'year',year,kids:k2,sessions:s2,next,cut:typeof data.cut==='string'?data.cut:null};
     } else {
       const cuts=(data.v===2&&data.cuts&&typeof data.cuts==='object')
         ? {1:data.cuts[1]||null,2:data.cuts[2]||null,3:data.cuts[3]||null,4:data.cuts[4]||null}
         : {1:null,2:null,3:null};
-      ui.pending={mode:'full',kids:k2,sessions:s2,points:pts2,cfg:cfg,next,cuts};
+      ui.pending={mode:'full',kids:k2,sessions:s2,next,cuts};
     }
     ui.importError='';
   }catch(e){
@@ -574,17 +429,13 @@ function applyImport(){
   if(!ui.pending) return;
   const p=ui.pending;
   if(p.mode==='year'){
-    const oldIds=new Set(kids.filter(k=>k.y===p.year).map(k=>k.i));
-    const newIds=new Set(p.kids.map(k=>k.i));
     kids=kids.filter(k=>k.y!==p.year).concat(p.kids);
     sessions=sessions.filter(s=>s.y!==p.year).concat(p.sessions);
-    pointsLog=pointsLog.filter(e=>!oldIds.has(e.k)&&!newIds.has(e.k)).concat(p.points||[]);
     const cuts={...meta.cuts}; cuts[p.year]=p.cut;
-    meta={cuts:cuts,next:p.next,lastBackup:new Date().toISOString(),cfg:p.cfg||meta.cfg};
+    meta={cuts,next:p.next,lastBackup:new Date().toISOString()};
   } else {
     kids=p.kids; sessions=p.sessions;
-    pointsLog=p.points||[];
-    meta={cuts:p.cuts,next:p.next,lastBackup:new Date().toISOString(),cfg:p.cfg||meta.cfg};
+    meta={cuts:p.cuts,next:p.next,lastBackup:new Date().toISOString()};
   }
   ui.pending=null; ui.importText=''; ui.restored=true; save(); publishState(); render();
 }
@@ -601,37 +452,12 @@ function yearChips(){
   return '<div class="choices" style="margin:2px 0 10px">'+
     YEARS.map(y=>'<button class="choice'+(ui.year===y?' on':'')+'" onclick="setYearTab('+y+')">'+esc(YEAR_LABELS[y])+'</button>').join('')+'</div>';
 }
-const AR_MONTHS=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
-function bdaySelects(){
-  let d='<select class="bdaypick" onchange="setEditBdayD(this.value)"><option value="">اليوم</option>';
-  for(let i=1;i<=31;i++) d+='<option value="'+i+'"'+(String(i)===String(ui.editBdayD)?' selected':'')+'>'+i+'</option>';
-  d+='</select>';
-  let m='<select class="bdaypick" onchange="setEditBdayM(this.value)"><option value="">الشهر</option>';
-  for(let i=1;i<=12;i++) m+='<option value="'+i+'"'+(String(i)===String(ui.editBdayM)?' selected':'')+'>'+AR_MONTHS[i-1]+'</option>';
-  m+='</select>';
-  return '<div class="bdayrow2">'+d+m+'</div>';
-}
 function starSvg(){ return '<svg class="star" viewBox="0 0 24 24"><path d="M12 2.6l2.9 5.9 6.5.95-4.7 4.6 1.1 6.5L12 17.5l-5.8 3.05 1.1-6.5-4.7-4.6 6.5-.95z"/></svg>'; }
 
 function viewHome(){
   const ykids=yearKids(ui.year);
   const open=ui.open||null;
   let h=yearChips();
-  const bdays=upcomingBdays();
-  if(bdays.length){
-    const week=bdays.filter(x=>x.days<=7);
-    const later=bdays.filter(x=>x.days>7);
-    h+='<div class="bdaybox"><div class="bdaytitle">🎂 أعياد الميلاد الجاية</div>';
-    if(week.length===0) h+='<span class="caption">مفيش أعياد ميلاد الأسبوع ده.</span>';
-    week.forEach(x=>{
-      h+='<div class="bdayrow"><span class="bdayname">'+esc(x.k.n)+'</span><span class="bdaymeta">'+esc(YEAR_LABELS[x.k.y])+' · '+(x.days===0?'النهاردة! 🎉':x.days===1?'بكرة':'بعد '+x.days+' يوم · '+bdayLabel(x.k.b))+'</span></div>';
-    });
-    if(later.length){
-      const shown=later.slice(0,8);
-      h+='<span class="caption">وباقي الشهر: '+shown.map(x=>esc(x.k.n)+' ('+bdayLabel(x.k.b)+')').join(' · ')+(later.length>shown.length?' · و+'+(later.length-shown.length)+' تانيين':'')+'</span>';
-    }
-    h+='</div>';
-  }
   if(open){
     const todaySessions=sessions.filter(s=>s.d===open);
     const presentTotal=todaySessions.reduce((a,s)=>a+s.p.length,0);
@@ -698,17 +524,12 @@ function viewKids(){
     if(ui.editId===k.i){
       r+='<div style="width:100%"><div class="field"><span class="fieldlabel">الاسم</span>'+
         '<input type="text" value="'+esc(ui.editName)+'" oninput="setEditName(this.value)"></div>'+
-        '<div class="field"><span class="fieldlabel">عيد الميلاد (اختياري)</span>'+bdaySelects()+'</div>'+
-        '<div class="field"><span class="fieldlabel">الفريق (اختياري)</span>'+
-        '<input type="text" value="'+esc(ui.editTeam)+'" oninput="setEditTeam(this.value)" placeholder="اسم الفريق"></div>'+
         '<div class="actions">'+
         '<button class="btn primary small" onclick="saveEdit()">حفظ</button>'+
         '<button class="btn ghost small" onclick="cancelEdit()">إلغاء</button></div></div>';
     } else {
       r+='<div class="rowinfo"><span class="avatar">'+esc(k.n.trim().charAt(0))+'</span>'+
-        '<span class="rowname">'+esc(k.n)+'</span>'+
-        ((k.b||k.t)?'<span class="rowmeta">'+(k.b?'🎂 '+bdayLabel(k.b):'')+(k.b&&k.t?' · ':'')+(k.t?esc(k.t):'')+'</span>':'')+
-        '</div><div class="actions">';
+        '<span class="rowname">'+esc(k.n)+'</span></div><div class="actions">';
       r+='<button class="btn secondary small" onclick="startEdit('+k.i+')">تعديل</button>';
       if(ui.confirmDelKid===k.i)
         r+='<button class="btn secondary small" onclick="delKid('+k.i+')">متأكد؟ اضغط للحذف</button>';
@@ -727,24 +548,6 @@ function viewKids(){
   h+='<div class="actions"><button class="btn primary" id="addKidBtn" onclick="addKid()"'+(ui.name.trim()===''?' disabled':'')+'>إضافة الطفل في '+esc(YEAR_LABELS[ui.addYear])+'</button>';
   if(ui.added) h+='<span class="caption">تمت الإضافة، ضيف اللي بعده.</span>';
   h+='</div></div></div>';
-  h+='<div class="group"><h2>إضافة أعياد ميلاد بسرعة</h2>';
-  if(!ui.bulkOpen){
-    h+='<button class="btn secondary small" onclick="toggleBulk()">فتح الإدخال الجماعي</button></div>';
-  } else {
-    h+='<div class="addcard"><span class="caption">اكتب كل طفل في سطر لوحده بالشكل ده: <b>الاسم - يوم/شهر</b> — مثال:</span>'+
-      '<span class="caption" dir="rtl">مارينا - 5/12<br>بيشوي - 23/1</span>'+
-      '<div class="field"><span class="fieldlabel">السنة الدراسية (الأسماء بتتطابق جواها بس)</span><div class="choices">'+
-      YEARS.map(y=>'<button class="choice'+(ui.addYear===y?' on':'')+'" onclick="setAddYear('+y+')">'+esc(YEAR_LABELS[y])+'</button>').join('')+'</div></div>'+
-      '<textarea class="dump bulkarea" rows="5" placeholder="الاسم - يوم/شهر" oninput="setBulkText(this.value)">'+esc(ui.bulkText)+'</textarea>'+
-      '<div class="actions"><button class="btn primary small" onclick="applyBulkBdays()">تسجيل الأعياد</button>'+
-      '<button class="btn ghost small" onclick="toggleBulk()">قفل</button></div>';
-    if(ui.bulkResult){
-      h+='<span class="caption">اتسجلت أعياد ميلاد '+ui.bulkResult.matched+(ui.bulkResult.matched===1?' طفل':' طفل')+'.</span>';
-      if(ui.bulkResult.missed.length)
-        h+='<div class="notice warn"><b>السطور دي متسجلتش — راجع الاسم أو صيغة التاريخ:</b>'+ui.bulkResult.missed.map(l=>esc(l)).join('<br>')+'</div>';
-    }
-    h+='</div></div>';
-  }
   YEARS.forEach(y=>{
     const ykids=yearKids(y);
     h+='<div class="group"><h2>أطفال '+esc(YEAR_LABELS[y])+' ('+ykids.length+')</h2>';
@@ -758,89 +561,6 @@ function viewKids(){
     ykids.forEach(k=>{ h+=kidRow(k); });
     h+='</div>';
   });
-  return h;
-}
-
-function viewPoints(){
-  let h=yearChips();
-  h+='<div class="choices" style="margin:2px 0 12px">'+
-    '<button class="choice'+(ui.ptsTab==='mark'?' on':'')+'" onclick="setPtsTab(\'mark\')">تسجيل النقاط</button>'+
-    '<button class="choice'+(ui.ptsTab==='board'?' on':'')+'" onclick="setPtsTab(\'board\')">لوحة المتصدرين</button></div>';
-  const ykids=yearKids(ui.year);
-  if(ui.ptsTab==='mark'){
-    h+='<div class="group"><h2>نقاط '+esc(YEAR_LABELS[ui.year])+'</h2>';
-    h+='<div class="field"><span class="fieldlabel">تاريخ الاجتماع</span>'+
-      '<input class="date" dir="ltr" type="date" value="'+esc(ui.ptsDate)+'" onchange="setPtsDate(this.value)"></div>';
-    h+='<div class="actions"><button class="btn secondary small" onclick="awardPresentPoints()">نقاط حضور للي حضروا اليوم ده</button>'+
-      '<button class="btn ghost small" onclick="toggleCfg()">قيمة النقاط ⚙</button></div>';
-    if(ui.ptsFlash!==null&&ui.ptsFlash!==undefined) h+='<span class="caption">اتسجلت نقاط حضور لـ '+ui.ptsFlash+' طفل من الغياب المسجل.</span>';
-    if(ui.showCfg){
-      h+='<div class="addcard"><span class="caption">كل ضغطة + بتدي قد إيه نقطة في البند ده (القيم مشتركة بين كل الخدام على نفس الكود):</span>';
-      PT_CATS.forEach(c=>{
-        const pv=(meta.cfg&&meta.cfg.pv[c.k])||1;
-        h+='<div class="cfgrow"><span class="cfglabel">'+c.label+'</span>'+
-          '<button class="pbtn" onclick="setPv(\''+c.k+'\','+(pv-1)+')">−</button>'+
-          '<span class="pval on">'+pv+'</span>'+
-          '<button class="pbtn" onclick="setPv(\''+c.k+'\','+(pv+1)+')">+</button></div>';
-      });
-      h+='</div>';
-    }
-    if(ykids.length===0){
-      h+='<span class="caption">مفيش أطفال في '+esc(YEAR_LABELS[ui.year])+' لسه.</span>';
-    } else {
-      h+='<div class="kidlist">';
-      ykids.forEach(k=>{
-        h+='<div class="ptscard"><div class="ptsname">'+esc(k.n)+(k.t?' <span class="rowmeta">'+esc(k.t)+'</span>':'')+'</div><div class="ptscats">';
-        PT_CATS.forEach(c=>{
-          const cur=ptsOn(k.i,c.k,ui.ptsDate);
-          h+='<div class="ptscat"><span class="ptslbl">'+c.label+'</span><div class="ptsctl">'+
-            '<button class="pbtn" onclick="addPts('+k.i+',\''+c.k+'\',-1)">−</button>'+
-            '<span class="pval'+(cur>0?' on':'')+'">'+cur+'</span>'+
-            '<button class="pbtn" onclick="addPts('+k.i+',\''+c.k+'\',1)">+</button></div></div>';
-        });
-        h+='</div></div>';
-      });
-      h+='</div>';
-    }
-    h+='<span class="caption">اضغط + لما الطفل يستاهل نقطة، و− لو غلطت. النقاط بتتسجل على تاريخ الاجتماع المختار فوق.</span></div>';
-  } else {
-    const n=new Date(); n.setDate(n.getDate()-6);
-    const since=n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0')+'-'+String(n.getDate()).padStart(2,'0');
-    const useSince=ui.boardPeriod==='week'?since:null;
-    h+='<div class="group"><h2>لوحة متصدرين '+esc(YEAR_LABELS[ui.year])+'</h2>';
-    h+='<div class="choices" style="margin:2px 0 10px">'+
-      '<button class="choice'+(ui.boardPeriod==='total'?' on':'')+'" onclick="setBoardPeriod(\'total\')">الإجمالي</button>'+
-      '<button class="choice'+(ui.boardPeriod==='week'?' on':'')+'" onclick="setBoardPeriod(\'week\')">الأسبوع ده</button></div>';
-    const hasTeams=ykids.some(k=>k.t);
-    if(hasTeams){
-      h+='<div class="choices" style="margin:2px 0 10px">'+
-        '<button class="choice'+(ui.boardMode==='kids'?' on':'')+'" onclick="setBoardMode(\'kids\')">أفراد</button>'+
-        '<button class="choice'+(ui.boardMode==='teams'?' on':'')+'" onclick="setBoardMode(\'teams\')">فرق</button></div>';
-    }
-    if(ui.boardMode==='teams'&&hasTeams){
-      const teams={};
-      ykids.forEach(k=>{ if(!k.t) return; if(!teams[k.t]) teams[k.t]={name:k.t,total:0,members:0}; const t=ptsTotals(k.i,useSince); teams[k.t].total+=t.total; teams[k.t].members++; });
-      const list=Object.keys(teams).map(key=>teams[key]).sort((a,b)=>b.total-a.total);
-      if(list.length===0) h+='<span class="caption">لسه مفيش نقاط متسجلة.</span>';
-      list.forEach((t,idx)=>{
-        h+='<div class="row"><div class="rowinfo"><span class="rank'+(idx<3&&t.total>0?' medal':'')+'">'+(t.total>0&&idx<3?['🥇','🥈','🥉'][idx]:(idx+1))+'</span>'+
-          '<span class="rowname">'+esc(t.name)+'</span></div><span class="boardpts">'+t.total+' نقطة · '+t.members+' طفل</span></div>';
-      });
-    } else {
-      const list=ykids.map(k=>({k:k,t:ptsTotals(k.i,useSince)})).sort((a,b)=>b.t.total-a.t.total);
-      if(list.every(x=>x.t.total===0)) h+='<span class="caption">لسه مفيش نقاط متسجلة. سجّل نقاط من تبويب تسجيل النقاط.</span>';
-      else {
-      const medals=['🥇','🥈','🥉'];
-      list.slice(0,30).forEach((x,idx)=>{
-        if(x.t.total===0&&idx>9) return;
-        h+='<div class="row"><div class="rowinfo"><span class="rank'+(x.t.total>0&&idx<3?' medal':'')+'">'+(x.t.total>0&&idx<3?medals[idx]:(idx+1))+'</span>'+
-          '<span class="rowname">'+esc(x.k.n)+'</span></div><span class="boardpts">'+x.t.total+' نقطة</span></div>'+
-          (x.t.total>0?'<span class="caption">حضور '+x.t.a+' · آية '+x.t.v+' · مشاركة '+x.t.p+'</span>':'');
-      });
-      }
-    }
-    h+='</div>';
-  }
   return h;
 }
 
@@ -976,13 +696,13 @@ function renderGate(){
 }
 function render(){
   if(SYNC.enabled && !passcode() && !localOnly){ renderGate(); return; }
-  const body = ui.route==='kids'?viewKids():ui.route==='points'?viewPoints():ui.route==='reports'?viewReports():ui.route==='backup'?viewBackup():viewHome();
+  const body = ui.route==='kids'?viewKids():ui.route==='reports'?viewReports():ui.route==='backup'?viewBackup():viewHome();
   document.getElementById('app').innerHTML =
     '<h1>سجل حضور اجتماع إعدادي</h1>'+
     '<p class="tag">اجتماع إعدادي · الكنيسة الخمسينية</p>'+
     '<p class="intro">سجّل حضور أطفال الاجتماع كل أسبوع، وتابع نسب الحضور والمواظبين المستحقين للمكافأة.</p>'+
     '<div class="hero"><img src="'+HERO+'" alt="أطفال في اجتماع الكنيسة وخادم معهم كتاب"></div>'+
-    '<div class="nav">'+navBtn('home','الحضور')+navBtn('points','النقاط')+navBtn('kids','الأطفال')+navBtn('reports','التقارير')+navBtn('backup','النسخة الاحتياطية')+'</div>'+
+    '<div class="nav">'+navBtn('home','الحضور')+navBtn('kids','الأطفال')+navBtn('reports','التقارير')+navBtn('backup','النسخة الاحتياطية')+'</div>'+
     '<span class="saved">'+(ui.savedFlash?'<b>اتحفظ ✓</b> كل تغيير بيتحفظ تلقائيًا على الجهاز ده.':'كل تغيير بيتحفظ تلقائيًا على الجهاز ده.')+'</span>'+
     '<span class="saved">'+esc(ui.syncLine||'')+'</span>'+
     body+
