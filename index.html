@@ -128,7 +128,7 @@ const ui = {
   editId:null, editName:'', editYear:'1',
   confirmCycle:false,
   exportText:'', importText:'', importError:'', pending:null, restored:false, copied:false,
-  savedFlash:false
+  savedFlash:false, passInput:'', passError:false
 };
 
 function todayISO(){ const n=new Date(); return n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0')+'-'+String(n.getDate()).padStart(2,'0'); }
@@ -147,16 +147,21 @@ function save(){
 }
 
 /* ---------- shared sync (Google Sheet event log) ---------- */
-const SYNC = { enabled:false };
-const LS2 = { applied:'att-applied.v1', queue:'att-queue.v1', device:'att-device.v1', backfill:'att-backfill.v1' };
+const SYNC = { url:'https://script.google.com/macros/s/AKfycbw7aQDEGe8NXL0qUMp7rdNKOwSXeFFvgAo_TsamTy1QwonJuorX7xv0UXo2HZi_KAag/exec', enabled:true };
+const LS2 = { applied:'att-applied.v1', queue:'att-queue.v1', device:'att-device.v1', backfill:'att-backfill.v1', pass:'att-pass.v1', auth:'att-auth.v1', local:'att-localonly.v1' };
 function deviceId(){ let d=load(LS2.device,null); if(!d){ d='d'+Math.random().toString(36).slice(2,9); localStorage.setItem(LS2.device,JSON.stringify(d)); } return d; }
 let evApplied = new Set(load(LS2.applied,[]));
 let evQueue = load(LS2.queue,[]);
-let syncState = { pending:evQueue.length, lastPull:null };
+let syncState = { pending:evQueue.length, lastPull:null, auth:load(LS2.auth,'unknown') };
+let localOnly = load(LS2.local,false)===true;
+function passcode(){ const v=load(LS2.pass,''); return typeof v==='string'?v:''; }
+function setPass(v){ try{ localStorage.setItem(LS2.pass, JSON.stringify(v||'')); }catch(e){} }
+function setAuth(s){ syncState.auth=s; try{ localStorage.setItem(LS2.auth, JSON.stringify(s)); }catch(e){} }
+function setLocalOnly(v){ localOnly=v===true; try{ localStorage.setItem(LS2.local, JSON.stringify(localOnly)); }catch(e){} }
 function saveEv(){ try{ localStorage.setItem(LS2.applied, JSON.stringify([...evApplied])); localStorage.setItem(LS2.queue, JSON.stringify(evQueue)); }catch(e){} }
 function newEvent(kind, year, payload){ return { id: deviceId()+'-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), ts:new Date().toISOString(), kind:kind, year:String(year), payload:payload }; }
 function emit(kind, year, payload){
-  if(!SYNC.enabled) return;
+  if(!SYNC.enabled||!passcode()) return;
   const ev=newEvent(kind,year,payload);
   evApplied.add(ev.id); evQueue.push(ev); saveEv(); syncState.pending=evQueue.length;
   flushQueue();
@@ -177,9 +182,72 @@ function applyEvent(ev){
   else if(ev.kind==='delsession'){ sessions=sessions.filter(s=>!(s.d===p.d&&s.y===y)); }
   else if(ev.kind==='cut'){ const c={...meta.cuts}; if(!c[ev.year]||p.cut>c[ev.year]){ c[ev.year]=p.cut; meta={...meta,cuts:c}; } }
 }
+function jsonp(url){
+  return new Promise((resolve,reject)=>{
+    const cb='attcb'+Math.random().toString(36).slice(2,10);
+    const sc=document.createElement('script');
+    let done=false;
+    const clean=()=>{ if(done) return; done=true; try{ delete window[cb]; }catch(e){} if(sc.parentNode) sc.parentNode.removeChild(sc); clearTimeout(tm); };
+    const tm=setTimeout(()=>{ clean(); reject(new Error('timeout')); },15000);
+    window[cb]=d=>{ clean(); resolve(d); };
+    sc.onerror=()=>{ clean(); reject(new Error('neterr')); };
+    sc.src=url+(url.indexOf('?')<0?'?':'&')+'cb='+cb;
+    document.body.appendChild(sc);
+  });
+}
 let flushing=false;
-async function flushQueue(){ updateSyncLine(); }
-async function pullRemote(){ }
+async function flushQueue(){
+  updateSyncLine();
+  if(flushing||!SYNC.enabled||!passcode()||!navigator.onLine||!evQueue.length||syncState.auth!=='ok') return;
+  flushing=true;
+  try{
+    while(evQueue.length&&navigator.onLine&&syncState.auth==='ok'){
+      const batch=evQueue.slice(0,25);
+      await fetch(SYNC.url,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({op:'push',pass:passcode(),events:batch})});
+      break;
+    }
+  }catch(e){}
+  flushing=false; updateSyncLine();
+}
+async function pullRemote(){
+  if(!SYNC.enabled||!passcode()||!navigator.onLine) return 'skip';
+  try{
+    const d=await jsonp(SYNC.url+'?op=pull&pass='+encodeURIComponent(passcode())+'&t='+Date.now());
+    if(!d||d.ok!==true){
+      if(d&&d.err==='auth'){ setAuth('bad'); updateSyncLine(); return 'auth'; }
+      if(d&&d.err==='rate'){ setAuth('rate'); updateSyncLine(); return 'rate'; }
+      return 'err';
+    }
+    setAuth('ok');
+    const rows=(d.rows||[]);
+    const ids=new Set();
+    let changed=false;
+    rows.forEach(row=>{
+      const id=row&&row.id; if(!id) return; ids.add(id);
+      if(evApplied.has(id)) return;
+      evApplied.add(id);
+      try{ applyEvent({id:id,ts:row.ts,kind:row.kind,year:String(row.year),payload:JSON.parse(row.payload||'{}')}); changed=true; }catch(e){}
+    });
+    if(evQueue.length){ const before=evQueue.length; evQueue=evQueue.filter(e=>!ids.has(e.id)); if(evQueue.length!==before){ changed=true; } }
+    saveEv();
+    if(changed){ save(); render(); }
+    syncState.lastPull=new Date().toISOString();
+    syncState.pending=evQueue.length;
+    backfillOnce();
+    updateSyncLine();
+    return 'ok';
+  }catch(e){ return 'err'; }
+}
+async function syncCycle(){ const r=await pullRemote(); if(r==='ok') await flushQueue(); }
+function submitPass(){
+  const v=(ui.passInput||'').trim(); if(!v) return;
+  setPass(v); setLocalOnly(false); setAuth('unknown'); ui.passInput=''; ui.passError=false; render();
+  pullRemote().then(r=>{ if(r==='auth'||r==='rate'){ setPass(''); setAuth('unknown'); ui.passError=true; render(); } else { render(); } });
+}
+function setPassInput(v){ ui.passInput=v; render(); }
+function changePass(){ setPass(''); setAuth('unknown'); setLocalOnly(false); ui.passInput=''; ui.passError=false; ui.route='home'; render(); }
+function useLocalOnly(){ setLocalOnly(true); setAuth('unknown'); render(); }
+function wantPass(){ setLocalOnly(false); ui.passInput=''; ui.passError=false; render(); }
 function publishState(){
   kids.forEach(k=>emit('add',k.y,{k:k.i,n:k.n,a:k.a}));
   sortSessions(sessions).forEach(s=>s.p.forEach(id=>emit('att',s.y,{d:s.d,k:id,v:1})));
@@ -194,16 +262,20 @@ function backfillOnce(){
 function updateSyncLine(){
   let line='';
   if(!SYNC.enabled) line='التزامن متوقف — البيانات محفوظة على الموبايل ده بس، ومش بتوصل لباقي الخدام.';
+  else if(localOnly&&!passcode()) line='التزامن متوقف على الموبايل ده — البيانات محفوظة هنا بس. تقدر تكتب كود الدخول من صفحة النسخة الاحتياطية.';
+  else if(!passcode()) line='اكتب كود الدخول عشان البيانات تتزامن مع باقي الخدام.';
+  else if(syncState.auth==='bad') line='الكود مش مظبوط — البيانات محفوظة على الموبايل ده بس لحد ما تكتب الكود الصح.';
+  else if(syncState.auth==='rate') line='محاولات كتير — استنى شوية وجرب تاني.';
   else if(!navigator.onLine) line='مش متصل بالنت — كل حاجة بتتحفظ على الجهاز وهتتزامن لما النت يرجع.';
   else if(evQueue.length>0) line='بيحصل مزامنة… ('+evQueue.length+' في الانتظار)';
   else if(syncState.lastPull) line='متزامن مع باقي الخدام ✓';
   else line='المزامنة شغالة — أول تحديث في الطريق.';
   if(ui.syncLine!==line){ ui.syncLine=line; render(); }
 }
-window.addEventListener('online',()=>{ flushQueue(); pullRemote(); });
+window.addEventListener('online',()=>{ syncCycle(); });
 window.addEventListener('offline',()=>{ updateSyncLine(); });
-setInterval(()=>{ flushQueue(); pullRemote(); },60000);
-document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ flushQueue(); pullRemote(); } });
+setInterval(()=>{ syncCycle(); },60000);
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ syncCycle(); } });
 
 /* ---------- actions ---------- */
 function go(route){ ui.route=route; ui.search=''; ui.confirmDelSession=null; ui.confirmDelKid=null; ui.confirmCycle=false; render(); window.scrollTo(0,0); }
@@ -550,8 +622,18 @@ function viewReports(){
 }
 
 function viewBackup(){
-  let h=yearChips()+'<div class="group"><h2>النسخة الاحتياطية</h2>';
-  h+='<p style="font-size:14px;color:var(--ink2)">البيانات محفوظة على الموبايل ده بس — التزامن بين موبايلات الخدام متوقف دلوقتي. عشان كده الأحسن إن كل سنة تتسجل من موبايل واحد، وتاخد نسخة احتياطية من السنة دي كل أسبوع. لو الموبايل اتغير، استرجع نسخة السنة على الموبايل الجديد — والاسترجاع بيستبدل بيانات السنة دي بس من غير ما يبوظ السنين التانية.</p>';
+  let h=yearChips();
+  h+='<div class="group"><h2>كود الدخول</h2>';
+  if(passcode()){
+    h+='<p style="font-size:14px;color:var(--ink2)">الكود محفوظ على الموبايل ده، والبيانات بتتزامن مع باقي الخدام اللي على نفس الكود.</p>'+
+       '<div class="actions"><button class="btn secondary" onclick="changePass()">تغيير الكود</button></div>';
+  } else {
+    h+='<p style="font-size:14px;color:var(--ink2)">مفيش كود على الموبايل ده، فالبيانات محفوظة هنا بس ومش بتوصل لباقي الخدام.</p>'+
+       '<div class="actions"><button class="btn primary" onclick="wantPass()">كتابة كود الدخول</button></div>';
+  }
+  h+='</div>';
+  h+='<div class="group"><h2>النسخة الاحتياطية</h2>';
+  h+='<p style="font-size:14px;color:var(--ink2)">البيانات بتتزامن بين موبايلات الخدام اللي مكتوب عليها نفس كود الدخول. وبرضه خد نسخة احتياطية من كل سنة من هنا كل أسبوع للاحتياط، ولو موبايل اتغير استرجع نسخة السنة عليه — الاسترجاع بيستبدل بيانات السنة دي بس من غير ما يبوظ السنين التانية.</p>';
   h+='<span class="caption">'+(meta.lastBackup?'آخر نسخة اتجهزت على الجهاز ده: '+new Date(meta.lastBackup).toLocaleDateString('ar-EG-u-nu-latn',{day:'numeric',month:'long'}):'لسه معملتش نسخة احتياطية على الجهاز ده.')+'</span>';
   h+='<div class="actions">'+
     '<button class="btn primary" onclick="makeBackup(\'year\')">نسخة '+esc(YEAR_LABELS[ui.year])+' بس</button>'+
@@ -579,7 +661,22 @@ function viewBackup(){
   return h;
 }
 
+function renderGate(){
+  document.getElementById('app').innerHTML =
+    '<h1>سجل حضور اجتماع إعدادي</h1>'+
+    '<p class="tag">اجتماع إعدادي · الكنيسة الخمسينية</p>'+
+    '<div class="group"><h2>كود الدخول</h2>'+
+    '<p style="font-size:14px;color:var(--ink2)">الكود بتاخده من خادم الاجتماع، وبتكتبه مرة واحدة على الموبايل ده وبيفضل محفوظ. من غيره البيانات بتتحفظ على الموبايل ده بس.</p>'+
+    '<div class="field"><input id="passInput" type="text" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="كود الدخول" value="'+esc(ui.passInput||'')+'" oninput="setPassInput(this.value)" onkeydown="if(event.key===&quot;Enter&quot;)submitPass()"></div>'+
+    (ui.passError?'<div class="notice warn"><b>الكود مش مظبوط</b>اتأكد من الكود وجرب تاني.</div>':'')+
+    '<div class="actions"><button class="btn primary" onclick="submitPass()"'+(ui.passInput&&ui.passInput.trim()?'':' disabled')+'>دخول</button>'+
+    '<button class="btn secondary" onclick="useLocalOnly()">استخدام من غير تزامن</button></div>'+
+    '<span class="caption">لو مش عارف الكود، اسأل خادم الاجتماع. تقدر تستخدم البرنامج من غير تزامن دلوقتي وتكتب الكود بعدين من صفحة النسخة الاحتياطية.</span>'+
+    '</div>';
+  const el=document.getElementById('passInput'); if(el){ el.focus(); }
+}
 function render(){
+  if(SYNC.enabled && !passcode() && !localOnly){ renderGate(); return; }
   const body = ui.route==='kids'?viewKids():ui.route==='reports'?viewReports():ui.route==='backup'?viewBackup():viewHome();
   document.getElementById('app').innerHTML =
     '<h1>سجل حضور اجتماع إعدادي</h1>'+
@@ -590,7 +687,7 @@ function render(){
     '<span class="saved">'+(ui.savedFlash?'<b>اتحفظ ✓</b> كل تغيير بيتحفظ تلقائيًا على الجهاز ده.':'كل تغيير بيتحفظ تلقائيًا على الجهاز ده.')+'</span>'+
     '<span class="saved">'+esc(ui.syncLine||'')+'</span>'+
     body+
-    '<div class="closing">البيانات بتتحفظ تلقائيًا على الموبايل ده مع كل تغيير. اعمل نسخة احتياطية من صفحة النسخة الاحتياطية كل أسبوع عشان تبقى في أمان.</div>';
+    '<div class="closing">البيانات بتتحفظ تلقائيًا مع كل تغيير، وبتتزامن مع باقي الخدام اللي على نفس كود الدخول. وبرضه اعمل نسخة احتياطية من صفحة النسخة الاحتياطية كل أسبوع عشان تبقى في أمان.</div>';
   if(ui.focusSearch){ ui.focusSearch=false; const el=document.getElementById('search'); if(el){ el.focus(); el.setSelectionRange(el.value.length,el.value.length); } }
 }
 
