@@ -562,7 +562,7 @@ function viewReports(){
 
 function viewBackup(){
   let h='<div class="group"><h2>النسخة الاحتياطية</h2>';
-  h+='<p style="font-size:14px;color:var(--ink2)">كل البيانات بتتحفظ على الجهاز ده بس. لو خادم تاني بيسجّل على موبايله، ابعته نسخة السنة بتاعته وهو يسترجعها عنده، ولو عايز تجمع كل حاجة عندك: كل خادم يجهّز نسخة سنّته ويبعتهالك وانت تسترجعها واحدة واحدة. الاسترجاع بيستبدل بيانات السنة دي بس من غير ما يبوظ السنين التانية.</p>';
+  h+='<p style="font-size:14px;color:var(--ink2)">البيانات بتتزامن تلقائيًا بين موبايلات الخدام طالما في نت، فمش محتاجين تبعتوا نسخ لبعض. وبرضه خد نسخة احتياطية من كل سنة من هنا كل أسبوع للاحتياط. الاسترجاع بيستبدل بيانات السنة دي بس من غير ما يبوظ السنين التانية.</p>';
   h+='<span class="caption">'+(meta.lastBackup?'آخر نسخة اتجهزت على الجهاز ده: '+new Date(meta.lastBackup).toLocaleDateString('ar-EG-u-nu-latn',{day:'numeric',month:'long'}):'لسه معملتش نسخة احتياطية على الجهاز ده.')+'</span>';
   h+='<div class="actions">'+
     '<button class="btn primary" onclick="makeBackup(\'year\')">نسخة '+esc(YEAR_LABELS[ui.year])+' بس</button>'+
@@ -602,7 +602,7 @@ function render(){
     '<span class="saved">'+(ui.savedFlash?'<b>اتحفظ ✓</b> كل تغيير بيتحفظ تلقائيًا على الجهاز ده.':'كل تغيير بيتحفظ تلقائيًا على الجهاز ده.')+'</span>'+
     '<span class="saved">'+esc(ui.syncLine||'')+'</span>'+
     body+
-    '<div class="closing">البيانات محفوظة على الجهاز ده بس، ومتتحفظ تلقائيًا مع كل تغيير. اعمل نسخة احتياطية من صفحة النسخة الاحتياطية كل أسبوع.</div>';
+    '<div class="closing">البيانات بتتحفظ تلقائيًا مع كل تغيير، وبتتزامن مع باقي الخدام أول ما يكون في نت. وبرضه اعمل نسخة احتياطية من صفحة النسخة الاحتياطية كل أسبوع.</div>';
   if(ui.focusSearch){ ui.focusSearch=false; const el=document.getElementById('search'); if(el){ el.focus(); el.setSelectionRange(el.value.length,el.value.length); } }
 }
 
