@@ -120,11 +120,11 @@ function load(key, fallback){ try{ const v = localStorage.getItem(key); return v
 let kids = load(LS.kids, []);
 let sessions = load(LS.sessions, []);
 let meta = load(LS.meta, { cuts:{1:null,2:null,3:null,4:null}, next:1, lastBackup:null });
-if(!meta.cuts) meta = { cuts:{1:null,2:null,3:null,4:null}, next:meta.next||1, lastBackup:meta.lastBackup||null };
+if(!meta.cuts) meta = { cuts:{1:null,2:null,3:null,4:null}, next:meta.next||1, closed:meta.closed||{}, lastBackup:meta.lastBackup||null };
 
 const ui = {
   route:'home', year:1, date:todayISO(), open:null, search:'', focusSearch:false,
-  confirmDelSession:null, confirmDelKid:null,
+  confirmDelSession:null, confirmDelKid:null, confirmClose:false,
   name:'', added:false, addYear:1,
   editId:null, editName:'', editYear:'1',
   confirmCycle:false,
@@ -147,73 +147,96 @@ function save(){
   ui.savedFlash = true;
 }
 
-/* ---------- shared sync (Google Sheet event log) ---------- */
-const SYNC = { url:'https://script.google.com/macros/s/AKfycbw7aQDEGe8NXL0qUMp7rdNKOwSXeFFvgAo_TsamTy1QwonJuorX7xv0UXo2HZi_KAag/exec', enabled:true };
-const LS2 = { applied:'att-applied.v1', queue:'att-queue.v1', device:'att-device.v1', backfill:'att-backfill.v1', pass:'att-pass.v1', auth:'att-auth.v1', local:'att-localonly.v1' };
+/* ---------- shared sync (Supabase, shared room key) ---------- */
+const SYNC = { url:'https://rxfkgcpqlvkmrhqhnrov.supabase.co/rest/v1/rpc/', apikey:'sb_publishable_biVNnsMD9JiOvmnYWK7m7Q_cLlOCXiL', enabled:true };
+const LS2 = { applied:'att-applied.v1', queue:'att-queue.v1', device:'att-device.v1', backfill:'att-backfill.v2', pass:'att-key.v2', auth:'att-auth.v2', local:'att-localonly.v1', seq:'att-seq.v2', alias:'att-alias.v2', pre:'att-premigrate.v2' };
 function deviceId(){ let d=load(LS2.device,null); if(!d){ d='d'+Math.random().toString(36).slice(2,9); localStorage.setItem(LS2.device,JSON.stringify(d)); } return d; }
 let evApplied = new Set(load(LS2.applied,[]));
 let evQueue = load(LS2.queue,[]);
+let aliasMap = load(LS2.alias,{});
+let lastSeq = Number(load(LS2.seq,0))||0;
 let syncState = { pending:evQueue.length, lastPull:null, auth:load(LS2.auth,'unknown') };
 let localOnly = load(LS2.local,false)===true;
 function passcode(){ const v=load(LS2.pass,''); return typeof v==='string'?v:''; }
 function setPass(v){ try{ localStorage.setItem(LS2.pass, JSON.stringify(v||'')); }catch(e){} }
 function setAuth(s){ syncState.auth=s; try{ localStorage.setItem(LS2.auth, JSON.stringify(s)); }catch(e){} }
 function setLocalOnly(v){ localOnly=v===true; try{ localStorage.setItem(LS2.local, JSON.stringify(localOnly)); }catch(e){} }
-function saveEv(){ try{ localStorage.setItem(LS2.applied, JSON.stringify([...evApplied])); localStorage.setItem(LS2.queue, JSON.stringify(evQueue)); }catch(e){} }
-function newEvent(kind, year, payload){ return { id: deviceId()+'-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), ts:new Date().toISOString(), kind:kind, year:String(year), payload:payload }; }
-function emit(kind, year, payload){
-  if(!SYNC.enabled||!passcode()) return;
-  const ev=newEvent(kind,year,payload);
-  evApplied.add(ev.id); evQueue.push(ev); saveEv(); syncState.pending=evQueue.length;
-  flushQueue();
+function saveEv(){ try{ localStorage.setItem(LS2.applied, JSON.stringify([...evApplied])); localStorage.setItem(LS2.queue, JSON.stringify(evQueue)); localStorage.setItem(LS2.alias, JSON.stringify(aliasMap)); localStorage.setItem(LS2.seq, JSON.stringify(lastSeq)); }catch(e){} }
+function keyFromText(t){ t=String(t||'').trim(); const m=t.match(/[#?&]k=([A-Za-z0-9_-]+)/)||t.match(/^k=([A-Za-z0-9_-]+)$/); return m?m[1]:t; }
+function takeKeyFromLink(){
+  try{
+    const m=(location.hash||'').match(/[#&]k=([A-Za-z0-9_-]+)/);
+    if(m){ setPass(m[1]); setLocalOnly(false); setAuth('unknown'); try{ history.replaceState(null,'',location.pathname+location.search); }catch(e){} return true; }
+  }catch(e){}
+  return false;
 }
+takeKeyFromLink();
+window.addEventListener('hashchange',()=>{ if(takeKeyFromLink()){ render(); syncCycle(); } });
+function newEvent(kind, year, payload, fixedId){ return { id: fixedId || (deviceId()+'-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6)), ts:new Date().toISOString(), kind:kind, year:String(year), payload:payload }; }
+function emit(kind, year, payload, fixedId){
+  if(!SYNC.enabled) return;
+  const ev=newEvent(kind,year,payload,fixedId);
+  evApplied.add(ev.id); evQueue.push(ev); saveEv(); syncState.pending=evQueue.length;
+  if(passcode()) flushQueue(); else updateSyncLine();
+}
+function rid(id){ let n=0; while(aliasMap[id]&&n++<5) id=aliasMap[id]; return id; }
+function normName(s){ return String(s||'').replace(/\s+/g,' ').trim(); }
+function renameKid(oldId,newId){
+  kids=kids.map(k=>k.i===oldId?{...k,i:newId}:k);
+  sessions=sessions.map(s=>({...s,p:[...new Set(s.p.map(x=>x===oldId?newId:x))]}));
+  aliasMap[oldId]=newId;
+}
+function isClosed(d){ return !!(meta.closed&&meta.closed[d]); }
 function applyEvent(ev){
   const p=ev.payload||{};
   const y=Number(ev.year);
-  if(ev.kind==='add'){ if(!kids.some(k=>k.i===p.k)) kids=[...kids,{i:p.k,n:p.n,y:y,a:p.a||todayISO()}]; }
-  else if(ev.kind==='edit'){ kids=kids.map(k=>k.i===p.k?{...k,n:p.n}:k); }
-  else if(ev.kind==='del'){ kids=kids.filter(k=>k.i!==p.k); sessions=sessions.map(s=>({...s,p:s.p.filter(x=>x!==p.k)})); }
+  if(ev.kind==='add'){
+    if(kids.some(k=>k.i===p.k)) return;
+    const dup=kids.find(k=>k.y===y&&normName(k.n)===normName(p.n));
+    if(dup){
+      if(p.k<dup.i) renameKid(dup.i,p.k); else aliasMap[p.k]=dup.i;
+    } else if(!aliasMap[p.k]) kids=[...kids,{i:p.k,n:p.n,y:y,a:p.a||todayISO()}];
+  }
+  else if(ev.kind==='edit'){ const k0=rid(p.k); kids=kids.map(k=>k.i===k0?{...k,n:p.n}:k); }
+  else if(ev.kind==='del'){ const k0=rid(p.k); kids=kids.filter(k=>k.i!==k0); sessions=sessions.map(s=>({...s,p:s.p.filter(x=>x!==k0)})); }
   else if(ev.kind==='att'){
+    const k0=rid(p.k);
     let s=sessions.find(x=>x.d===p.d&&x.y===y);
     if(!s){ s={d:p.d,y:y,p:[]}; sessions=[...sessions,s]; }
-    const has=s.p.includes(p.k);
-    if(p.v===1&&!has) s.p=[...s.p,p.k];
-    if(p.v===0&&has) s.p=s.p.filter(x=>x!==p.k);
+    const has=s.p.includes(k0);
+    if(p.v===1&&!has) s.p=[...s.p,k0];
+    if(p.v===0&&has) s.p=s.p.filter(x=>x!==k0);
   }
   else if(ev.kind==='delsession'){ sessions=sessions.filter(s=>!(s.d===p.d&&s.y===y)); }
+  else if(ev.kind==='close'){ if(!isClosed(p.d)) meta={...meta,closed:{...(meta.closed||{}),[p.d]:ev.ts||1}}; }
   else if(ev.kind==='cut'){ const c={...meta.cuts}; if(!c[ev.year]||p.cut>c[ev.year]){ c[ev.year]=p.cut; meta={...meta,cuts:c}; } }
 }
-function jsonp(url){
-  return new Promise((resolve,reject)=>{
-    const cb='attcb'+Math.random().toString(36).slice(2,10);
-    const sc=document.createElement('script');
-    let done=false;
-    const clean=()=>{ if(done) return; done=true; try{ delete window[cb]; }catch(e){} if(sc.parentNode) sc.parentNode.removeChild(sc); clearTimeout(tm); };
-    const tm=setTimeout(()=>{ clean(); reject(new Error('timeout')); },15000);
-    window[cb]=d=>{ clean(); resolve(d); };
-    sc.onerror=()=>{ clean(); reject(new Error('neterr')); };
-    sc.src=url+(url.indexOf('?')<0?'?':'&')+'cb='+cb;
-    document.body.appendChild(sc);
-  });
+async function rpc(name, body){
+  const ctl=new AbortController(); const tm=setTimeout(()=>ctl.abort(),15000);
+  try{
+    const r=await fetch(SYNC.url+name,{method:'POST',signal:ctl.signal,headers:{'Content-Type':'application/json','apikey':SYNC.apikey},body:JSON.stringify(body)});
+    let d=null; try{ d=await r.json(); }catch(e){}
+    if(!r.ok){ if(d&&d.message==='auth') return {auth:true}; return {err:true}; }
+    return {ok:true,data:d};
+  }catch(e){ return {err:true}; }
+  finally{ clearTimeout(tm); }
 }
 let flushing=false;
 async function flushQueue(){
   updateSyncLine();
-  if(flushing||!SYNC.enabled||!passcode()||!navigator.onLine||!evQueue.length||syncState.auth!=='ok') return;
+  if(flushing||!SYNC.enabled||!passcode()||!navigator.onLine||!evQueue.length||syncState.auth==='bad') return;
   flushing=true;
   try{
-    let rounds=0, stall=0;
-    while(evQueue.length&&navigator.onLine&&syncState.auth==='ok'&&rounds<8){
-      rounds++;
-      const batch=evQueue.slice(0,25);
-      const before=evQueue.length;
-      try{
-        await fetch(SYNC.url,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({op:'push',pass:passcode(),events:batch})});
-      }catch(e){ break; }
-      await new Promise(r=>setTimeout(r,1500));
-      const r=await pullRemote();
-      if(r!=='ok') break;
-      if(evQueue.length>=before){ if(++stall>=2) break; } else stall=0;
+    let rounds=0;
+    while(evQueue.length&&navigator.onLine&&rounds++<40){
+      const batch=evQueue.slice(0,50);
+      const r=await rpc('att_push',{p_key:passcode(),p_events:batch});
+      if(r.auth){ setAuth('bad'); break; }
+      if(!r.ok) break;
+      setAuth('ok');
+      const sent=new Set(batch.map(e=>e.id));
+      evQueue=evQueue.filter(e=>!sent.has(e.id));
+      saveEv(); syncState.pending=evQueue.length;
     }
   }catch(e){}
   flushing=false; updateSyncLine();
@@ -224,23 +247,17 @@ async function pullRemote(){
   if(pulling) return 'busy';
   pulling=true;
   try{
-    const d=await jsonp(SYNC.url+'?op=pull&pass='+encodeURIComponent(passcode())+'&t='+Date.now());
-    if(!d||d.ok!==true){
-      if(d&&d.err==='auth'){ setAuth('bad'); updateSyncLine(); return 'auth'; }
-      if(d&&d.err==='rate'){ setAuth('rate'); updateSyncLine(); return 'rate'; }
-      return 'err';
-    }
+    const r=await rpc('att_pull',{p_key:passcode(),p_since:lastSeq});
+    if(r.auth){ setAuth('bad'); updateSyncLine(); return 'auth'; }
+    if(!r.ok||!Array.isArray(r.data)) return 'err';
     setAuth('ok');
-    const rows=(d.rows||[]);
-    const ids=new Set();
     let changed=false;
-    rows.forEach(row=>{
-      const id=row&&row.id; if(!id) return; ids.add(id);
-      if(evApplied.has(id)) return;
+    r.data.forEach(row=>{
+      if(row.seq>lastSeq) lastSeq=row.seq;
+      const id=row&&row.id; if(!id||evApplied.has(id)) return;
       evApplied.add(id);
       try{ applyEvent({id:id,ts:row.ts,kind:row.kind,year:String(row.year),payload:JSON.parse(row.payload||'{}')}); changed=true; }catch(e){}
     });
-    if(evQueue.length){ const before=evQueue.length; evQueue=evQueue.filter(e=>!ids.has(e.id)); if(evQueue.length!==before){ changed=true; } }
     saveEv();
     if(changed){ save(); render(); }
     syncState.lastPull=new Date().toISOString();
@@ -251,34 +268,35 @@ async function pullRemote(){
   }catch(e){ return 'err'; }
   finally{ pulling=false; }
 }
-async function syncCycle(){ const r=await pullRemote(); if(r==='ok') await flushQueue(); }
+async function syncCycle(){ const r=await pullRemote(); if(r==='ok'||r==='err') await flushQueue(); if(r==='ok'&&evQueue.length===0) await pullRemote(); }
 function submitPass(){
-  const v=(ui.passInput||'').trim(); if(!v) return;
+  const v=keyFromText(ui.passInput); if(!v) return;
   setPass(v); setLocalOnly(false); setAuth('unknown'); ui.passInput=''; ui.passError=false; render();
-  pullRemote().then(r=>{ if(r==='auth'||r==='rate'){ setPass(''); setAuth('unknown'); ui.passError=true; render(); } else { render(); } });
+  pullRemote().then(r=>{ if(r==='auth'){ setPass(''); setAuth('unknown'); ui.passError=true; render(); } else { flushQueue(); render(); } });
 }
 function setPassInput(v){ ui.passInput=v; render(); }
-function changePass(){ setPass(''); setAuth('unknown'); setLocalOnly(false); ui.passInput=''; ui.passError=false; ui.route='home'; render(); }
+function changePass(){ setPass(''); setAuth('unknown'); setLocalOnly(false); lastSeq=0; ui.passInput=''; ui.passError=false; ui.route='home'; render(); }
 function useLocalOnly(){ setLocalOnly(true); setAuth('unknown'); render(); }
 function wantPass(){ setLocalOnly(false); ui.passInput=''; ui.passError=false; render(); }
 function publishState(){
-  kids.forEach(k=>emit('add',k.y,{k:k.i,n:k.n,a:k.a}));
-  sortSessions(sessions).forEach(s=>s.p.forEach(id=>emit('att',s.y,{d:s.d,k:id,v:1})));
-  YEARS.forEach(y=>{ if(meta.cuts[y]) emit('cut',y,{cut:meta.cuts[y]}); });
+  kids.forEach(k=>emit('add',k.y,{k:k.i,n:k.n,a:k.a},'bf-'+k.i));
+  sortSessions(sessions).forEach(s=>s.p.forEach(id=>emit('att',s.y,{d:s.d,k:id,v:1},'bf-'+s.y+'-'+s.d+'-'+id)));
+  Object.keys(meta.closed||{}).forEach(d=>emit('close',0,{d:d},'bf-close-'+d));
+  YEARS.forEach(y=>{ if(meta.cuts[y]) emit('cut',y,{cut:meta.cuts[y]},'bf-cut-'+y+'-'+meta.cuts[y]); });
 }
 function backfillOnce(){
-  if(!SYNC.enabled) return;
+  if(!SYNC.enabled||!passcode()) return;
   if(load(LS2.backfill,false)) return;
+  try{ if(localStorage.getItem(LS2.pre)===null) localStorage.setItem(LS2.pre, JSON.stringify({t:new Date().toISOString(),kids:kids,sessions:sessions,meta:meta})); }catch(e){}
   localStorage.setItem(LS2.backfill,JSON.stringify(true));
   publishState();
 }
 function updateSyncLine(){
   let line='';
   if(!SYNC.enabled) line='التزامن متوقف — البيانات محفوظة على الموبايل ده بس، ومش بتوصل لباقي الخدام.';
-  else if(localOnly&&!passcode()) line='التزامن متوقف على الموبايل ده — البيانات محفوظة هنا بس. تقدر تكتب كود الدخول من صفحة النسخة الاحتياطية.';
-  else if(!passcode()) line='اكتب كود الدخول عشان البيانات تتزامن مع باقي الخدام.';
-  else if(syncState.auth==='bad') line='الكود مش مظبوط — البيانات محفوظة على الموبايل ده بس لحد ما تكتب الكود الصح.';
-  else if(syncState.auth==='rate') line='محاولات كتير — استنى شوية وجرب تاني.';
+  else if(localOnly&&!passcode()) line='التزامن متوقف على الموبايل ده — البيانات محفوظة هنا بس. افتح رابط المشاركة أو الصقه من صفحة النسخة الاحتياطية.';
+  else if(!passcode()) line='الصق رابط المشاركة عشان البيانات تتزامن مع باقي الخدام.';
+  else if(syncState.auth==='bad') line='رابط المشاركة مش مظبوط — البيانات محفوظة على الموبايل ده بس.';
   else if(!navigator.onLine) line='مش متصل بالنت — كل حاجة بتتحفظ على الجهاز وهتتزامن لما النت يرجع.';
   else if(evQueue.length>0) line='بيحصل مزامنة…';
   else if(syncState.lastPull) line='متزامن مع باقي الخدام ✓';
@@ -287,7 +305,7 @@ function updateSyncLine(){
 }
 window.addEventListener('online',()=>{ syncCycle(); });
 window.addEventListener('offline',()=>{ updateSyncLine(); });
-setInterval(()=>{ syncCycle(); },60000);
+setInterval(()=>{ if(!document.hidden) syncCycle(); },4000);
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ syncCycle(); } });
 
 /* ---------- actions ---------- */
@@ -297,15 +315,16 @@ function setAddYear(y){ ui.addYear=y; ui.added=false; render(); }
 function setDate(v){ ui.date=v; render(); }
 function startSession(){
   if(!ui.date) return;
-  YEARS.forEach(y=>{
+  if(!isClosed(ui.date)) YEARS.forEach(y=>{
     if(yearKids(y).length>0 && !sessions.some(s=>s.d===ui.date&&s.y===y)) sessions=[...sessions,{d:ui.date,y:y,p:[]}];
   });
   save();
   ui.open=ui.date; ui.search=''; ui.focusSearch=true; render();
 }
 function openSession(d){ ui.open=d; ui.search=''; ui.focusSearch=true; render(); }
-function closeMarking(){ ui.open=null; ui.search=''; render(); }
+function closeMarking(){ ui.confirmClose=false; ui.open=null; ui.search=''; render(); }
 function toggleKid(id){
+  if(isClosed(ui.open)) return;
   const k=kids.find(x=>x.i===id); const y=k?k.y:ui.year;
   let s=sessions.find(x=>x.d===ui.open&&x.y===y);
   if(!s){ s={d:ui.open,y:y,p:[]}; sessions=[...sessions,s]; }
@@ -315,6 +334,7 @@ function toggleKid(id){
   save(); ui.focusSearch = ui.search!==''; render();
 }
 function markAll(all){
+  if(isClosed(ui.open)) return;
   let s=sessions.find(x=>x.d===ui.open&&x.y===ui.year);
   if(!s){ s={d:ui.open,y:ui.year,p:[]}; sessions=[...sessions,s]; }
   const target = all ? yearKids(ui.year).map(k=>k.i) : [];
@@ -325,7 +345,16 @@ function markAll(all){
   save(); render();
 }
 function askDelSession(d){ ui.confirmDelSession=d; render(); }
-function delSession(d){ sessions=sessions.filter(s=>!(s.d===d&&s.y===ui.year)); emit('delsession',ui.year,{d:d}); ui.confirmDelSession=null; if(ui.open===d && !sessions.some(s=>s.d===d)) ui.open=null; save(); render(); }
+function askClose(){ ui.confirmClose=true; render(); }
+function cancelClose(){ ui.confirmClose=false; render(); }
+function closeDay(){
+  const d=ui.open; if(!d||isClosed(d)) return;
+  const ev=newEvent('close',0,{d:d});
+  meta={...meta,closed:{...(meta.closed||{}),[d]:ev.ts}};
+  evApplied.add(ev.id); evQueue.push(ev); saveEv(); syncState.pending=evQueue.length;
+  ui.confirmClose=false; save(); render(); if(passcode()) flushQueue();
+}
+function delSession(d){ if(isClosed(d)) return; sessions=sessions.filter(s=>!(s.d===d&&s.y===ui.year)); emit('delsession',ui.year,{d:d}); ui.confirmDelSession=null; if(ui.open===d && !sessions.some(s=>s.d===d)) ui.open=null; save(); render(); }
 function setSearch(v){ ui.search=v; ui.focusSearch=true; render(); }
 function setName(v){ ui.name=v; const b=document.getElementById('addKidBtn'); if(b) b.disabled=(v.trim()===''); }
 function addKid(){
@@ -432,10 +461,10 @@ function applyImport(){
     kids=kids.filter(k=>k.y!==p.year).concat(p.kids);
     sessions=sessions.filter(s=>s.y!==p.year).concat(p.sessions);
     const cuts={...meta.cuts}; cuts[p.year]=p.cut;
-    meta={cuts,next:p.next,lastBackup:new Date().toISOString()};
+    meta={cuts,next:p.next,closed:meta.closed,lastBackup:new Date().toISOString()};
   } else {
     kids=p.kids; sessions=p.sessions;
-    meta={cuts:p.cuts,next:p.next,lastBackup:new Date().toISOString()};
+    meta={cuts:p.cuts,next:p.next,closed:meta.closed,lastBackup:new Date().toISOString()};
   }
   ui.pending=null; ui.importText=''; ui.restored=true; save(); publishState(); render();
 }
@@ -462,7 +491,9 @@ function viewHome(){
     const todaySessions=sessions.filter(s=>s.d===open);
     const presentTotal=todaySessions.reduce((a,s)=>a+s.p.length,0);
     const cur=todaySessions.find(s=>s.y===ui.year)||null;
+    const lockd=isClosed(open);
     h+='<div class="group"><h2>تسجيل الحضور</h2>';
+    if(lockd) h+='<div class="notice"><b>تسجيل اليوم ده اتقفل ✓</b>الحضور اتحفظ ومحدش يقدر يغيّره.</div>';
     h+='<div class="markhead"><span class="markdate">'+esc(fmtDate(open))+'</span><span class="markcount">'+presentTotal+' من '+kids.length+' حاضر · كل السنين</span></div>';
     if(ykids.length===0){
       h+='<span class="caption">مفيش أطفال متسجلين في '+esc(YEAR_LABELS[ui.year])+' لسه. اختار سنة تانية من فوق، أو ضيف أطفال من صفحة الأطفال من غير ما تقفل التسجيل.</span>';
@@ -473,7 +504,7 @@ function viewHome(){
       h+='<div class="kidlist">';
       visible.forEach(k=>{
         const present=plist.includes(k.i);
-        h+='<button class="kid'+(present?' present':'')+'" onclick="toggleKid('+k.i+')">'+
+        h+='<button class="kid'+(present?' present':'')+'" '+(lockd?'disabled style="opacity:.75"':'onclick="toggleKid('+k.i+')"')+'>'+
           '<span class="check">'+(present?'✓':'')+'</span>'+
           '<span class="body"><span class="name">'+esc(k.n)+'</span></span>'+
           '<span class="state">'+(present?'حاضر':'غايب')+'</span></button>';
@@ -482,9 +513,14 @@ function viewHome(){
       h+='</div>';
     }
     h+='<div class="actions">'+
-      '<button class="btn secondary small" onclick="markAll(true)">الكل حاضر</button>'+
-      '<button class="btn secondary small" onclick="markAll(false)">تصفير الكل</button>'+
-      '<button class="btn primary small" onclick="closeMarking()">إنهاء التسجيل</button></div>';
+      (lockd?'':'<button class="btn secondary small" onclick="markAll(true)">الكل حاضر</button>'+
+      '<button class="btn secondary small" onclick="markAll(false)">تصفير الكل</button>')+
+      '<button class="btn primary small" onclick="closeMarking()">'+(lockd?'رجوع':'إنهاء التسجيل')+'</button></div>';
+    if(!lockd){
+      if(ui.confirmClose) h+='<div class="notice warn"><b>متأكد إنك عايز تقفل حضور اليوم ده؟</b>بعد القفل مفيش حد يقدر يسجّل أو يعدّل الحضور لليوم ده، على أي موبايل.'+
+        '<div class="actions"><button class="btn primary small" onclick="closeDay()">أيوه، اقفل التسجيل</button><button class="btn secondary small" onclick="cancelClose()">لأ، رجوع</button></div></div>';
+      else h+='<div class="actions"><button class="btn secondary small" onclick="askClose()">قفل تسجيل اليوم نهائيًا</button></div>';
+    }
     h+='<span class="caption">التسجيل مفتوح لكل السنين: بدّل بين السنين من فوق وسجّل عادي، واضغط إنهاء التسجيل في آخر الاجتماع.</span>';
     h+='</div>';
   } else {
@@ -507,8 +543,9 @@ function viewHome(){
   [...sorted].reverse().forEach(s=>{
     h+='<div class="row"><div class="rowinfo"><span class="rowname">'+esc(fmtDate(s.d))+'</span>'+
       '<span class="rowmeta">حاضر '+s.p.length+' من '+ykids.length+'</span></div><div class="actions">';
-    h+='<button class="btn secondary small" onclick="openSession(\''+s.d+'\')">تعديل</button>';
-    if(ui.confirmDelSession===s.d)
+    h+='<button class="btn secondary small" onclick="openSession(\''+s.d+'\')">'+(isClosed(s.d)?'عرض 🔒':'تعديل')+'</button>';
+    if(isClosed(s.d)) {}
+    else if(ui.confirmDelSession===s.d)
       h+='<button class="btn secondary small" onclick="delSession(\''+s.d+'\')">متأكد؟ اضغط للحذف</button>';
     else
       h+='<button class="btn ghost small" onclick="askDelSession(\''+s.d+'\')">حذف</button>';
@@ -642,17 +679,17 @@ function viewReports(){
 
 function viewBackup(){
   let h=yearChips();
-  h+='<div class="group"><h2>كود الدخول</h2>';
+  h+='<div class="group"><h2>رابط المشاركة</h2>';
   if(passcode()){
-    h+='<p style="font-size:14px;color:var(--ink2)">الكود محفوظ على الموبايل ده، والبيانات بتتزامن مع باقي الخدام اللي على نفس الكود.</p>'+
-       '<div class="actions"><button class="btn secondary" onclick="changePass()">تغيير الكود</button></div>';
+    h+='<p style="font-size:14px;color:var(--ink2)">الرابط محفوظ على الموبايل ده، والبيانات بتتزامن مع باقي الخدام فورًا.</p>'+
+       '<div class="actions"><button class="btn secondary" onclick="changePass()">تغيير الرابط</button></div>';
   } else {
-    h+='<p style="font-size:14px;color:var(--ink2)">مفيش كود على الموبايل ده، فالبيانات محفوظة هنا بس ومش بتوصل لباقي الخدام.</p>'+
-       '<div class="actions"><button class="btn primary" onclick="wantPass()">كتابة كود الدخول</button></div>';
+    h+='<p style="font-size:14px;color:var(--ink2)">مفيش رابط مشاركة على الموبايل ده، فالبيانات محفوظة هنا بس ومش بتوصل لباقي الخدام.</p>'+
+       '<div class="actions"><button class="btn primary" onclick="wantPass()">لصق رابط المشاركة</button></div>';
   }
   h+='</div>';
   h+='<div class="group"><h2>النسخة الاحتياطية</h2>';
-  h+='<p style="font-size:14px;color:var(--ink2)">البيانات بتتزامن بين موبايلات الخدام اللي مكتوب عليها نفس كود الدخول. وبرضه خد نسخة احتياطية من كل سنة من هنا كل أسبوع للاحتياط، ولو موبايل اتغير استرجع نسخة السنة عليه — الاسترجاع بيستبدل بيانات السنة دي بس من غير ما يبوظ السنين التانية.</p>';
+  h+='<p style="font-size:14px;color:var(--ink2)">البيانات بتتزامن بين موبايلات الخدام اللي دخلت رابط المشاركة. وبرضه خد نسخة احتياطية من كل سنة من هنا كل أسبوع للاحتياط، ولو موبايل اتغير استرجع نسخة السنة عليه — الاسترجاع بيستبدل بيانات السنة دي بس من غير ما يبوظ السنين التانية.</p>';
   h+='<span class="caption">'+(meta.lastBackup?'آخر نسخة اتجهزت على الجهاز ده: '+new Date(meta.lastBackup).toLocaleDateString('ar-EG-u-nu-latn',{day:'numeric',month:'long'}):'لسه معملتش نسخة احتياطية على الجهاز ده.')+'</span>';
   h+='<div class="actions">'+
     '<button class="btn primary" onclick="makeBackup(\'year\')">نسخة '+esc(YEAR_LABELS[ui.year])+' بس</button>'+
@@ -684,13 +721,13 @@ function renderGate(){
   document.getElementById('app').innerHTML =
     '<h1>سجل حضور اجتماع إعدادي</h1>'+
     '<p class="tag">اجتماع إعدادي · الكنيسة الخمسينية</p>'+
-    '<div class="group"><h2>كود الدخول</h2>'+
-    '<p style="font-size:14px;color:var(--ink2)">الكود بتاخده من خادم الاجتماع، وبتكتبه مرة واحدة على الموبايل ده وبيفضل محفوظ. من غيره البيانات بتتحفظ على الموبايل ده بس.</p>'+
-    '<div class="field"><input id="passInput" type="text" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="كود الدخول" value="'+esc(ui.passInput||'')+'" oninput="setPassInput(this.value)" onkeydown="if(event.key===&quot;Enter&quot;)submitPass()"></div>'+
-    (ui.passError?'<div class="notice warn"><b>الكود مش مظبوط</b>اتأكد من الكود وجرب تاني.</div>':'')+
+    '<div class="group"><h2>رابط المشاركة</h2>'+
+    '<p style="font-size:14px;color:var(--ink2)">افتح رابط المشاركة اللي خادم الاجتماع بعته، أو الصقه هنا مرة واحدة وهيفضل محفوظ على الموبايل ده. من غيره البيانات بتتحفظ على الموبايل ده بس.</p>'+
+    '<div class="field"><input id="passInput" type="text" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="الصق رابط المشاركة هنا" value="'+esc(ui.passInput||'')+'" oninput="setPassInput(this.value)" onkeydown="if(event.key===&quot;Enter&quot;)submitPass()"></div>'+
+    (ui.passError?'<div class="notice warn"><b>الرابط مش مظبوط</b>اتأكد من الرابط وجرب تاني.</div>':'')+
     '<div class="actions"><button class="btn primary" onclick="submitPass()"'+(ui.passInput&&ui.passInput.trim()?'':' disabled')+'>دخول</button>'+
     '<button class="btn secondary" onclick="useLocalOnly()">استخدام من غير تزامن</button></div>'+
-    '<span class="caption">لو مش عارف الكود، اسأل خادم الاجتماع. تقدر تستخدم البرنامج من غير تزامن دلوقتي وتكتب الكود بعدين من صفحة النسخة الاحتياطية.</span>'+
+    '<span class="caption">بياناتك الحالية على الموبايل ده مش هتتمسح، وهتتضاف للبيانات المشتركة أول ما تدخل الرابط.</span>'+
     '</div>';
   const el=document.getElementById('passInput'); if(el){ el.focus(); }
 }
@@ -706,7 +743,7 @@ function render(){
     '<span class="saved">'+(ui.savedFlash?'<b>اتحفظ ✓</b> كل تغيير بيتحفظ تلقائيًا على الجهاز ده.':'كل تغيير بيتحفظ تلقائيًا على الجهاز ده.')+'</span>'+
     '<span class="saved">'+esc(ui.syncLine||'')+'</span>'+
     body+
-    '<div class="closing">البيانات بتتحفظ تلقائيًا مع كل تغيير، وبتتزامن مع باقي الخدام اللي على نفس كود الدخول. وبرضه اعمل نسخة احتياطية من صفحة النسخة الاحتياطية كل أسبوع عشان تبقى في أمان.</div>';
+    '<div class="closing">البيانات بتتحفظ تلقائيًا مع كل تغيير، وبتتزامن مع باقي الخدام اللي دخلت رابط المشاركة. وبرضه اعمل نسخة احتياطية من صفحة النسخة الاحتياطية كل أسبوع عشان تبقى في أمان.</div>';
   if(ui.focusSearch){ ui.focusSearch=false; const el=document.getElementById('search'); if(el){ el.focus(); el.setSelectionRange(el.value.length,el.value.length); } }
 }
 
