@@ -588,6 +588,7 @@ function viewHome(){
     const cur=todaySessions.find(s=>s.y===ui.year)||null;
     const lockd=isClosed(open);
     h+='<div class="group"><h2>تسجيل الحضور</h2>';
+    if(!lockd) h+='<div class="actions"><button class="btn primary" style="width:100%" onclick="openScanner()">📷 مسح الحضور</button></div>';
     if(lockd) h+='<div class="notice"><b>تسجيل اليوم ده اتقفل ✓</b>الحضور اتحفظ ومحدش يقدر يغيّره.</div>';
     h+='<div class="markhead"><span class="markdate">'+esc(fmtDate(open))+'</span><span class="markcount">'+presentTotal+' من '+kids.length+' حاضر · كل السنين</span></div>';
     if(ykids.length===0){
@@ -611,7 +612,6 @@ function viewHome(){
       (lockd?'':'<button class="btn secondary small" onclick="markAll(true)">الكل حاضر</button>'+
       '<button class="btn secondary small" onclick="markAll(false)">تصفير الكل</button>')+
       '<button class="btn primary small" onclick="closeMarking()">'+(lockd?'رجوع':'إنهاء التسجيل')+'</button></div>';
-    if(!lockd) h+='<div class="actions"><button class="btn primary" onclick="openScanner()">📷 مسح الحضور</button></div>';
     if(!lockd){
       if(ui.confirmClose) h+='<div class="notice warn"><b>متأكد إنك عايز تقفل حضور اليوم ده؟</b>بعد القفل مفيش حد يقدر يسجّل أو يعدّل الحضور لليوم ده، على أي موبايل.'+
         '<div class="actions"><button class="btn primary small" onclick="closeDay()">أيوه، اقفل التسجيل</button><button class="btn secondary small" onclick="cancelClose()">لأ، رجوع</button></div></div>';
