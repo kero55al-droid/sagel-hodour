@@ -1,9 +1,10 @@
-const CACHE = 'sagel-hodour-v2';
+const CACHE = 'sagel-hodour-v4';
 const ASSETS = [
   './',
   'index.html',
   'manifest.webmanifest',
   'icon-180.png',
+  'jsqr.js',
   'icon-192.png',
   'icon-512.png',
   'icon-maskable-512.png'
