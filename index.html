@@ -208,6 +208,7 @@ function applyEvent(ev){
     if(p.v===1&&!has) s.p=[...s.p,k0];
     if(p.v===0&&has) s.p=s.p.filter(x=>x!==k0);
   }
+  else if(ev.kind==='merge'){ const f=rid(p.from), t=rid(p.to); if(f!==t){ sessions=sessions.map(s=>({...s,p:[...new Set(s.p.map(x=>x===f?t:x))]})); kids=kids.filter(k=>k.i!==f); aliasMap[f]=t; } }
   else if(ev.kind==='delsession'){ sessions=sessions.filter(s=>!(s.d===p.d&&s.y===y)); }
   else if(ev.kind==='close'){ if(!isClosed(p.d)) meta={...meta,closed:{...(meta.closed||{}),[p.d]:ev.ts||1}}; }
   else if(ev.kind==='cut'){ const c={...meta.cuts}; if(!c[ev.year]||p.cut>c[ev.year]){ c[ev.year]=p.cut; meta={...meta,cuts:c}; } }
