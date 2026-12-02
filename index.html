@@ -323,7 +323,12 @@ function startSession(){
   ui.open=ui.date; ui.search=''; ui.focusSearch=true; render();
 }
 function openSession(d){ ui.open=d; ui.search=''; ui.focusSearch=true; render(); }
-function closeMarking(){ ui.confirmClose=false; ui.open=null; ui.search=''; render(); }
+function closeMarking(){
+  ui.confirmClose=false;
+  const ds=sessions.filter(x=>x.d===ui.open&&x.p.length>0);
+  if(ds.length&&!ds.some(x=>x.y===ui.year)){ ui.year=ds.sort((a,b)=>b.p.length-a.p.length)[0].y; }
+  ui.open=null; ui.search=''; render();
+}
 function toggleKid(id){
   if(isClosed(ui.open)) return;
   const k=kids.find(x=>x.i===id); const y=k?k.y:ui.year;
