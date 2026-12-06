@@ -335,21 +335,6 @@ function toggleKid(id){
   emit('att',y,{d:ui.open,k:id,v:was?0:1});
   save(); ui.focusSearch = ui.search!==''; render();
 }
-function markAll(all){
-  if(isClosed(ui.open)) return;
-  YEARS.forEach(y=>{
-    const yk=yearKids(y).map(k=>k.i);
-    if(!yk.length) return;
-    let s=sessions.find(x=>x.d===ui.open&&x.y===y);
-    if(!s){ s={d:ui.open,y:y,p:[]}; sessions=[...sessions,s]; }
-    const before=new Set(s.p);
-    const target = all ? yk : [];
-    s.p = target;
-    target.forEach(id=>{ if(!before.has(id)) emit('att',y,{d:ui.open,k:id,v:1}); });
-    before.forEach(id=>{ if(!target.includes(id)) emit('att',y,{d:ui.open,k:id,v:0}); });
-  });
-  save(); render();
-}
 function askDelSession(d){ ui.confirmDelSession=d; render(); }
 function askClose(){ ui.confirmClose=true; render(); }
 function cancelClose(){ ui.confirmClose=false; render(); }
@@ -614,8 +599,6 @@ function viewHome(){
       h+='</div>';
     }
     h+='<div class="actions">'+
-      (lockd?'':'<button class="btn secondary small" onclick="markAll(true)">الكل حاضر</button>'+
-      '<button class="btn secondary small" onclick="markAll(false)">تصفير الكل</button>')+
       '<button class="btn primary small" onclick="closeMarking()">'+(lockd?'رجوع':'إنهاء التسجيل')+'</button></div>';
     if(!lockd){
       if(ui.confirmClose) h+='<div class="notice warn"><b>متأكد إنك عايز تقفل حضور اليوم ده؟</b>بعد القفل مفيش حد يقدر يسجّل أو يعدّل الحضور لليوم ده، على أي موبايل.'+
